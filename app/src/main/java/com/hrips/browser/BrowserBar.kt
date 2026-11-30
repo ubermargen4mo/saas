@@ -93,7 +93,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -129,13 +128,6 @@ internal class BarPalette(
     val edge: Color,
 )
 
-internal fun panelPaletteForSite(siteTone: Color): BarPalette {
-    val dark = siteTone.luminance() < 0.36f
-    val fill = if (dark) Color(0xFF222326) else Color(0xFFF6F6F8)
-    val ink = if (dark) Color(0xFFF5F5F7) else Color(0xFF16171A)
-    return BarPalette(fill, ink, ink.copy(alpha = 0.14f))
-}
-
 @Composable
 internal fun rememberBarPalette(): BarPalette {
     val cs = MaterialTheme.colorScheme
@@ -150,7 +142,6 @@ internal fun BarPill(
     palette: BarPalette,
     modifier: Modifier = Modifier,
     pressHost: Boolean = true,
-    glass: CapsuleGlass? = null,
     content: @Composable () -> Unit,
 ) {
     val host = remember { PillPress() }
@@ -165,24 +156,12 @@ internal fun BarPill(
             modifier
         },
         shape = CircleShape,
-        color = if (glass == null) palette.container else Color.Transparent,
+        color = palette.container,
         contentColor = palette.content,
-        shadowElevation = if (glass == null) 6.dp else 8.dp,
+        shadowElevation = 6.dp,
         border = BorderStroke(0.5.dp, palette.edge),
     ) {
-        if (glass == null) {
-            CompositionLocalProvider(LocalPillPress provides if (pressHost) host else null, content = content)
-        } else {
-            Box {
-                Box(Modifier.matchParentSize()) { CapsuleBackdrop(glass, palette.container) }
-                Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
-                    Color.White.copy(alpha = if (palette.container.luminance() < 0.36f) 0.15f else 0.42f),
-                    Color.Transparent,
-                    Color.Black.copy(alpha = 0.07f),
-                ))))
-                CompositionLocalProvider(LocalPillPress provides if (pressHost) host else null, content = content)
-            }
-        }
+        CompositionLocalProvider(LocalPillPress provides if (pressHost) host else null, content = content)
     }
 }
 
@@ -393,16 +372,13 @@ internal fun BottomBar(
     onCloseTab: () -> Unit,
     onCloseAll: () -> Unit,
     modifier: Modifier = Modifier,
-    siteTone: Color? = null,
-    glass: CapsuleGlass? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val appPalette = rememberBarPalette()
-    val palette = siteTone?.let(::panelPaletteForSite) ?: appPalette
+    val palette = rememberBarPalette()
 
     val calm = remember { spring<Float>(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow) }
     val collapseState = animateFloatAsState(
@@ -487,7 +463,7 @@ internal fun BottomBar(
                 current = tab,
                 onPick = onPickTab,
             )
-            BarPill(palette, Modifier.appearLayer(appearLeft, rise), glass = glass) {
+            BarPill(palette, Modifier.appearLayer(appearLeft, rise)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BarButton(
                         onClick = onBack,
@@ -522,7 +498,6 @@ internal fun BottomBar(
         BarPill(
             palette,
             pressHost = false,
-            glass = glass,
             modifier = Modifier
                 .weight(1f)
                 .barHeight(t)
@@ -743,7 +718,7 @@ internal fun BottomBar(
 
         Box(Modifier.collapseWidth(t).width(8.dp))
         Box(Modifier.collapseWidth(t)) {
-            BarPill(palette, Modifier.appearLayer(appearRight, rise), glass = glass) {
+            BarPill(palette, Modifier.appearLayer(appearRight, rise)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AnimatedDownloadsSlot(downloads, onClick = { if (!collapsed) onDownloads() }, size = HripsLayout.BarHeight, centered = true, barStyle = true)
                     BarButton(onClick = onMore, inert = collapsed, modifier = Modifier.size(HripsLayout.BarHeight)) {

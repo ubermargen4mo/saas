@@ -617,31 +617,6 @@ fun BrowserScreen(browser: Browser) {
         key(tab.id) { FindBottomBar(tab, onClose = { findOpen = false }) }
     }
 
-    val glassEnabled = !fs && !wide && store.glassCapsule
-    val glass = remember(tab.id, tab.session, tab.capsuleNavigation) {
-        CapsuleGlass({ tab.capsuleScrollEpoch }, { store.capsuleOpacity / 100f })
-    }
-    val blurPx = with(density) { store.capsuleBlur.dp.toPx() }
-    val captureEnabled = glassEnabled && !tab.home && !tab.isPrivate && !tab.errorPage && !overlayOpen &&
-        !imeShown && browser.isAppVisible && !stubOn && tab.capsulePainted &&
-        store.capsuleBlur > 0 && store.capsuleOpacity < 100
-    val visibleCapture by rememberUpdatedState(captureEnabled)
-    val currentGlass by rememberUpdatedState(glass)
-    val captureBand = navBottomPx + with(density) { 130.dp.roundToPx() }
-    LaunchedEffect(glass, captureEnabled, captureBand, blurPx) {
-        glass.reset()
-        if (!captureEnabled) return@LaunchedEffect
-        // During motion show the actual Gecko surface through the tint, not a frozen copy.
-        // Only sample after scroll and toolbar layout have settled.
-        snapshotFlow { tab.capsuleScrollEpoch to barClipDp.value }.collectLatest { (epoch, clip) ->
-            glass.motionStarted()
-            delay(180)
-            glass.capture(viewRef[0], captureBand, blurPx) {
-                visibleCapture && browser.isAppVisible && currentGlass === glass && tab.capsuleScrollEpoch == epoch && barClipDp.value == clip
-            }
-        }
-    }
-
     if (!fs && !wide) {
         BottomBar(
             tab = tab,
@@ -673,8 +648,6 @@ fun BrowserScreen(browser: Browser) {
             quickTabs = { browser.contextTabs(tab) },
             onPickTab = pickTab,
             onSwipeSide = swipeTab,
-            siteTone = tab.capsuleColor.takeIf { store.capsuleFollowsSite && !tab.home && !tab.isPrivate && !tab.errorPage },
-            glass = glass.takeIf { glassEnabled },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .then(
