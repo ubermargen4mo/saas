@@ -167,7 +167,7 @@ internal fun BarPill(
         shape = CircleShape,
         color = if (glass == null) palette.container else Color.Transparent,
         contentColor = palette.content,
-        shadowElevation = 6.dp,
+        shadowElevation = if (glass == null) 6.dp else 8.dp,
         border = BorderStroke(0.5.dp, palette.edge),
     ) {
         if (glass == null) {
@@ -175,6 +175,11 @@ internal fun BarPill(
         } else {
             Box {
                 Box(Modifier.matchParentSize()) { CapsuleBackdrop(glass, palette.container) }
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
+                    Color.White.copy(alpha = if (palette.container.luminance() < 0.36f) 0.15f else 0.42f),
+                    Color.Transparent,
+                    Color.Black.copy(alpha = 0.07f),
+                ))))
                 CompositionLocalProvider(LocalPillPress provides if (pressHost) host else null, content = content)
             }
         }

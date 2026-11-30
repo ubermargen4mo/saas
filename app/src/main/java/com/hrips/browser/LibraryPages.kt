@@ -434,19 +434,18 @@ fun BookmarksScreen(store: Store, onOpen: (String) -> Unit, onBack: () -> Unit) 
         }
     }
 
-    ListPage(title = "Закладки", onBack = onBack) {
-        item(key = "io") {
-            Column(Modifier.widthIn(max = HripsLayout.PageMaxWidth).fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                PanelItem(
-                    "Импорт из файла", subtitle = "HTML-файл закладок из Chrome, Firefox, Safari", icon = HripsIcons.Download,
-                    shape = HripsShapes.segment(0, 2), onClick = { importLauncher.launch(arrayOf("text/html", "*/*")) },
-                )
-                PanelItem(
-                    "Экспорт в файл", subtitle = if (all.isEmpty()) "Пока нечего выгружать" else "Закладок: ${all.size}", icon = HripsIcons.Share,
-                    shape = HripsShapes.segment(1, 2), enabled = all.isNotEmpty(), onClick = { exportLauncher.launch("hrips-bookmarks.html") },
-                )
+    ListPage(title = "Закладки", onBack = onBack, actions = {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Row(Modifier.padding(horizontal = 4.dp)) {
+                IconButton(onClick = { importLauncher.launch(arrayOf("text/html", "*/*")) }) {
+                    Icon(HripsIcons.Download, contentDescription = "Импорт закладок")
+                }
+                IconButton(enabled = all.isNotEmpty(), onClick = { exportLauncher.launch("hrips-bookmarks.html") }) {
+                    Icon(HripsIcons.Share, contentDescription = "Экспорт закладок")
+                }
             }
         }
+    }) {
         searchItem(all.isNotEmpty(), "Поиск в закладках", query, 12.dp) { query = it }
         emptyItems(all.isEmpty(), shown.isEmpty()) {
             EmptyState(

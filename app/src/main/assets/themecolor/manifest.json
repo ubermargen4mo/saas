@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "name": "Цвет страницы для панелей браузера",
   "description": "Отдаёт приложению цвет сайта (фон страницы у верхнего края, запасной вариант: meta theme-color), а также фон документа для панели телефона.",
-  "version": "1.4",
+  "version": "1.5",
   "browser_specific_settings": {
     "gecko": {
       "id": "themecolor@hrips.app"

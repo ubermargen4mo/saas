@@ -94,6 +94,38 @@
     return null;
   }
 
+  // Vote on broad content surfaces, excluding fixed overlays and small controls.
+  // A site's article can have its own background even when body/html is dark.
+  function fromContent() {
+    var w = window.innerWidth, h = window.innerHeight;
+    if (w < 2 || h < 2) return null;
+    var points = [[.25, .35], [.75, .35], [.5, .52], [.25, .72], [.75, .72]];
+    var votes = [[], []];
+    points.forEach(function (p) {
+      try {
+        var el = document.elementFromPoint(Math.floor(w * p[0]), Math.floor(h * p[1]));
+        var color = null;
+        while (el && el !== document.body && el !== document.documentElement) {
+          var style = getComputedStyle(el);
+          if (style.position === 'fixed' || style.position === 'sticky') return;
+          if (!color) {
+            var rect = el.getBoundingClientRect();
+            if (rect.width >= w * .40 && rect.height >= h * .28) color = parse(style.backgroundColor);
+          }
+          el = el.parentElement;
+        }
+        if (color) {
+          var linear = color.map(function (v) {
+            var s = v / 255;
+            return s <= .04045 ? s / 12.92 : Math.pow((s + .055) / 1.055, 2.4);
+          });
+          votes[.2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2] < .36 ? 0 : 1].push(color);
+        }
+      } catch (e) {}
+    });
+    return votes[0].length >= 3 ? votes[0][0] : votes[1].length >= 3 ? votes[1][0] : null;
+  }
+
   // Ни у кого нет фона: страница рисуется на стандартном холсте, белом или (при color-scheme: dark) тёмном.
   function canvasDefault() {
     try {
@@ -114,8 +146,8 @@
     if (!c && document.readyState !== 'loading') c = canvasDefault();
     if (!c) return;
     var value = hex(c);
-    // Phone chrome follows the document canvas, not a footer, overlay or meta accent.
-    var bottom = background || (document.readyState === 'loading' ? null : canvasDefault());
+    // Prefer the visible article over the document canvas and never a lone footer or meta accent.
+    var bottom = fromContent() || background || (document.readyState === 'loading' ? null : canvasDefault());
     if (!bottom) return;
     bottom = hex(bottom);
     var signature = location.href + '|' + value + '|' + bottom;
