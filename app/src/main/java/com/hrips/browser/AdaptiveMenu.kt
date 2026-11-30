@@ -104,7 +104,7 @@ internal fun AdaptiveMenu(
             Surface(
                 modifier = Modifier.width(MenuWidth).heightIn(max = maxHeight),
                 shape = HripsShapes.L,
-                color = cs.surfaceContainerHigh,
+                color = menuBackdrop(cs),
                 contentColor = cs.onSurface,
                 shadowElevation = 8.dp,
                 border = BorderStroke(0.5.dp, cs.onSurface.copy(alpha = 0.10f)),

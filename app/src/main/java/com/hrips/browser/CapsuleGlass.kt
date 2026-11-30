@@ -9,6 +9,8 @@ import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -38,14 +40,18 @@ internal class CapsuleGlass(
         private set
     private var inFlight = false
     private var generation = 0
+    private var settled by mutableStateOf(true)
+
+    fun motionStarted() { settled = false }
 
     fun reset() {
         generation++
         frame = null
+        settled = true
     }
 
-    /** Never draw a copied frame once Gecko has scrolled past it. */
-    fun currentFrame(): GlassFrame? = frame?.takeIf { it.scrollEpoch == currentScrollEpoch() }
+    /** An outdated frame may only be used as the outgoing layer of the fade. */
+    fun currentFrame(): GlassFrame? = frame?.takeIf { settled && it.scrollEpoch == currentScrollEpoch() }
 
     fun capture(view: View?, bandHeight: Int, radiusPx: Float, allowed: () -> Boolean) {
         if (inFlight || !allowed()) return
@@ -70,6 +76,7 @@ internal class CapsuleGlass(
                 main.post {
                     inFlight = false
                     if (blurred && generation == ticket && allowed() && source.isAttachedToWindow) {
+                        settled = true
                         frame = GlassFrame(bitmap.asImageBitmap(), position[0], position[1] + top, width, strip.height(), scrollEpoch)
                     } else {
                         bitmap.recycle()
@@ -133,12 +140,14 @@ internal class CapsuleGlass(
 @Composable
 internal fun CapsuleBackdrop(glass: CapsuleGlass, tint: Color) {
     var origin by remember { mutableStateOf(Offset.Unspecified) }
+    val target = if (glass.currentFrame() != null) 1f else 0f
+    val blend by animateFloatAsState(target, tween(if (target == 0f) 90 else 160), label = "glass blend")
     Canvas(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }) {
-        val sample = glass.currentFrame()
+        val sample = glass.frame
         val at = origin
-        if (sample != null && at.x.isFinite() && at.y.isFinite()) {
+        if (sample != null && blend > 0f && at.x.isFinite() && at.y.isFinite()) {
             drawImage(sample.image, dstOffset = IntOffset((sample.x - at.x).roundToInt(), (sample.y - at.y).roundToInt()),
-                dstSize = IntSize(sample.width, sample.height))
+                dstSize = IntSize(sample.width, sample.height), alpha = blend)
         }
         drawRect(tint.copy(alpha = glass.opacity()))
     }

@@ -634,7 +634,7 @@ fun BrowserScreen(browser: Browser) {
         // During motion show the actual Gecko surface through the tint, not a frozen copy.
         // Only sample after scroll and toolbar layout have settled.
         snapshotFlow { tab.capsuleScrollEpoch to barClipDp.value }.collectLatest { (epoch, clip) ->
-            glass.reset()
+            glass.motionStarted()
             delay(180)
             glass.capture(viewRef[0], captureBand, blurPx) {
                 visibleCapture && browser.isAppVisible && currentGlass === glass && tab.capsuleScrollEpoch == epoch && barClipDp.value == clip

@@ -69,7 +69,7 @@ internal fun BottomPanelAppearance(store: Store) {
             FilterChip(selected = !dark, onClick = { dark = false }, label = { Text("Светлая страница") })
             FilterChip(selected = dark, onClick = { dark = true }, label = { Text("Тёмная страница") })
         }
-        PanelSwitch("Матовое стекло", "Без размытия во время прокрутки", store.glassCapsule, store::updateGlassCapsule)
+        PanelSwitch("Матовое стекло", "Плавное возвращение размытия после прокрутки", store.glassCapsule, store::updateGlassCapsule)
         PanelSwitch("По сайту", "Светлая или тёмная панель по фону страницы", store.capsuleFollowsSite, store::updateCapsuleFollowsSite)
         if (store.glassCapsule) {
             Column(Modifier.padding(horizontal = 12.dp)) {
