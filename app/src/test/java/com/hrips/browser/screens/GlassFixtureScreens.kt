@@ -42,7 +42,7 @@ class GlassFixtureScreens : Tour("review") {
         return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
     }
 
-    @Test fun glassFrameIsHiddenAsSoonAsPageScrolls() {
+    @Test fun outdatedGlassFrameIsOnlyKeptForFadeAndClearedOnReset() {
         var epoch = 0
         val glass = CapsuleGlass(currentScrollEpoch = { epoch })
         val frame = GlassFrame(fixture(8, 8).asImageBitmap(), 0, 0, 40, 40)
@@ -50,6 +50,9 @@ class GlassFixtureScreens : Tour("review") {
         assertSame(frame, glass.currentFrame())
         epoch++
         assertNull(glass.currentFrame())
+        assertSame(frame, glass.frame)
+        glass.reset()
+        assertNull(glass.frame)
     }
 
     @Test fun glassWithBlurredSample() {

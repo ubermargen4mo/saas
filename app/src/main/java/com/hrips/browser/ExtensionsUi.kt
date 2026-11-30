@@ -630,7 +630,7 @@ fun ExtensionPopupDialog(popup: ExtPopup, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             shape = HripsShapes.XL,
-            color = cs.surfaceContainerHigh,
+            color = menuBackdrop(cs),
             contentColor = cs.onSurface,
             modifier = Modifier.padding(16.dp).widthIn(max = 420.dp).fillMaxWidth().heightIn(max = 620.dp),
         ) {
