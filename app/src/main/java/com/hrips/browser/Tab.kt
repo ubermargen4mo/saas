@@ -109,7 +109,7 @@ class Tab(
         private set
     internal var capsuleNavigation by mutableIntStateOf(0)
         private set
-    internal var capsuleScroll by mutableIntStateOf(0)
+    internal var capsuleScrollEpoch by mutableIntStateOf(0)
         private set
     internal var capsulePainted by mutableStateOf(false)
         private set
@@ -475,7 +475,7 @@ class Tab(
             override fun onPageStart(sess: GeckoSession, pageUrl: String) {
                 if (sess !== session) return
                 webManifest = null
-                if (siteKey(pageUrl) != siteKey(capsuleUrl ?: url)) capsuleColor = null
+                capsuleColor = null
                 capsuleUrl = pageUrl
                 capsulePainted = false
                 capsuleNavigation++
@@ -622,7 +622,7 @@ class Tab(
         s.scrollDelegate = object : GeckoSession.ScrollDelegate {
             override fun onScrollChanged(sess: GeckoSession, scrollX: Int, scrollY: Int) {
                 if (sess === session) {
-                    capsuleScroll = scrollY
+                    capsuleScrollEpoch++
                     onPageScrolled(scrollY)
                 }
             }

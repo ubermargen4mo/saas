@@ -168,6 +168,18 @@ class Store(context: Context) {
         put("phone_capsule_glass", on)
     }
 
+    var capsuleBlur by mutableIntStateOf(prefs.getInt("phone_capsule_blur", 14).coerceIn(0, 24))
+        private set
+
+    fun previewCapsuleBlur(value: Int) { capsuleBlur = value.coerceIn(0, 24) }
+    fun saveCapsuleBlur() { put("phone_capsule_blur", capsuleBlur) }
+
+    var capsuleOpacity by mutableIntStateOf(prefs.getInt("phone_capsule_opacity", 82).coerceIn(70, 100))
+        private set
+
+    fun previewCapsuleOpacity(value: Int) { capsuleOpacity = value.coerceIn(70, 100) }
+    fun saveCapsuleOpacity() { put("phone_capsule_opacity", capsuleOpacity) }
+
     var capsuleFollowsSite by mutableStateOf(prefs.getBoolean("phone_capsule_site", false))
         private set
 

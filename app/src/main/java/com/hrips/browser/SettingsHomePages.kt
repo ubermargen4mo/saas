@@ -136,21 +136,8 @@ internal fun HomePage(app: HripsApp, onBack: () -> Unit) {
             )
         }
         if (!isWideWindow()) {
-            val st = app.store
             SectionTitle("Нижняя панель")
-            TileSwitcher(
-                options = listOf(false to "Обычная", true to "Матовое стекло"),
-                selected = st.glassCapsule,
-                onSelect = st::updateGlassCapsule,
-                description = { if (it) "Слегка прозрачные капсулы с размытием страницы" else "Непрозрачные капсулы" },
-            )
-            SectionTitle("Цвет нижней панели")
-            TileSwitcher(
-                options = listOf(false to "Тема браузера", true to "По сайту"),
-                selected = st.capsuleFollowsSite,
-                onSelect = st::updateCapsuleFollowsSite,
-                description = { if (it) "Светлая или тёмная панель в зависимости от фона сайта" else "Цвет определяется темой приложения" },
-            )
+            BottomPanelAppearance(app.store)
         }
         SectionTitle("Иконка приложения")
         AppIconPicker()

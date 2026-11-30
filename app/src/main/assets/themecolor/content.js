@@ -82,14 +82,6 @@
     } catch (e) { return null; }
   }
 
-  function fromBottom() {
-    try {
-      var x = Math.floor(window.innerWidth / 2);
-      var y = Math.max(0, window.innerHeight - 12);
-      return opaqueBg(document.elementFromPoint(x, y));
-    } catch (e) { return null; }
-  }
-
   function fromBackground() {
     var els = [document.body, document.documentElement];
     for (var i = 0; i < els.length; i++) {
@@ -116,17 +108,20 @@
     timer = null;
     if (document.hidden) return;                 // вкладка в фоне: при возврате пришлём заново (visibilitychange)
     lastRun = Date.now();
-    var base = fromBackground() || fromMeta();
-    var c = fromTop() || base;
+    var background = fromBackground();
+    var c = fromTop() || background || fromMeta();
     // Пока документ грузится, фона ещё может не быть: холст по умолчанию угадываем только после разбора страницы.
     if (!c && document.readyState !== 'loading') c = canvasDefault();
     if (!c) return;
     var value = hex(c);
-    var bottom = hex(fromBottom() || base || c);
+    // Phone chrome follows the document canvas, not a footer, overlay or meta accent.
+    var bottom = background || (document.readyState === 'loading' ? null : canvasDefault());
+    if (!bottom) return;
+    bottom = hex(bottom);
     var signature = location.href + '|' + value + '|' + bottom;
     if (signature === last) return;
     last = signature;
-    try { browser.runtime.sendNativeMessage(APP, { url: location.href, color: value, bottom: bottom }).catch(function () {}); } catch (e) {}
+    try { browser.runtime.sendNativeMessage(APP, { url: location.href, color: value, bottom: bottom }).catch(function () { if (last === signature) last = null; }); } catch (e) {}
   }
 
   function schedule(ms, urgent) {
@@ -146,7 +141,7 @@
   document.addEventListener('DOMContentLoaded', function () { schedule(0); });
   window.addEventListener('pageshow', function () { last = null; schedule(0, true); });
   window.addEventListener('popstate', function () { schedule(0, true); });
-  window.addEventListener('load', function () { schedule(0, true); setTimeout(function () { schedule(0); }, 1500); });
+  window.addEventListener('load', function () { last = null; schedule(0, true); setTimeout(function () { schedule(0); }, 1500); });
 
   // Прокрутка и поворот экрана: у верхнего края оказывается другой блок страницы.
   window.addEventListener('scroll', function () { schedule(180); }, { passive: true });

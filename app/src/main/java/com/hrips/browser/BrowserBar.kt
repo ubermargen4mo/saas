@@ -129,6 +129,13 @@ internal class BarPalette(
     val edge: Color,
 )
 
+internal fun panelPaletteForSite(siteTone: Color): BarPalette {
+    val dark = siteTone.luminance() < 0.36f
+    val fill = if (dark) Color(0xFF222326) else Color(0xFFF6F6F8)
+    val ink = if (dark) Color(0xFFF5F5F7) else Color(0xFF16171A)
+    return BarPalette(fill, ink, ink.copy(alpha = 0.14f))
+}
+
 @Composable
 internal fun rememberBarPalette(): BarPalette {
     val cs = MaterialTheme.colorScheme
@@ -390,12 +397,7 @@ internal fun BottomBar(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val appPalette = rememberBarPalette()
-    val palette = if (siteTone == null) appPalette else {
-        val dark = siteTone.luminance() < 0.36f
-        val fill = if (dark) Color(0xFF222326) else Color(0xFFF6F6F8)
-        val ink = if (dark) Color(0xFFF5F5F7) else Color(0xFF16171A)
-        BarPalette(fill, ink, ink.copy(alpha = 0.14f))
-    }
+    val palette = siteTone?.let(::panelPaletteForSite) ?: appPalette
 
     val calm = remember { spring<Float>(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow) }
     val collapseState = animateFloatAsState(
