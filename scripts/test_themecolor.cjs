@@ -5,14 +5,15 @@ const { join } = require('node:path');
 const { runInNewContext } = require('node:vm');
 const script = readFileSync(join(__dirname, '../app/src/main/assets/themecolor/content.js'), 'utf8');
 
-function page({ body = 'transparent', root = 'transparent', scheme = 'normal', dark = true, meta = false, ready = 'complete' } = {}) {
+function page({ body = 'transparent', root = 'transparent', scheme = 'normal', dark = true, meta = false, ready = 'complete', content, fixed = false } = {}) {
     let time = 0, seq = 0;
     const timers = new Map(), events = {}, sent = [];
     const node = (backgroundColor, colorScheme) => ({ nodeType: 1, backgroundColor, colorScheme });
     const overlay = node('rgb(20, 20, 20)');
+    const article = {...node(content), position: fixed ? 'fixed' : 'static', getBoundingClientRect: () => ({width: 330, height: 650})};
     const document = {
         body: node(body), documentElement: node(root, scheme), hidden: false, readyState: ready,
-        elementFromPoint: () => overlay,
+        elementFromPoint: (_, y) => content && y > 1 ? article : overlay,
         addEventListener: (name, fn) => { (events[name] ||= []).push(fn); },
         querySelectorAll: () => meta ? [{ getAttribute: (k) => k === 'content' ? 'rgb(10, 10, 10)' : null }] : [],
     };
@@ -58,4 +59,11 @@ test('waits for document canvas and updates on real appearance changes', () => {
     p.events.scroll();
     p.flush();
     assert.equal(p.sent.length, 2);
+});
+
+test('light article on dark body controls phone chrome', () => {
+    assert.equal(page({body: 'rgb(20, 20, 20)', content: 'rgb(255, 255, 255)'}).sent[0].bottom, '#ffffff');
+});
+test('fixed light overlay does not recolor a dark article', () => {
+    assert.equal(page({body: 'rgb(20, 20, 20)', content: 'rgb(255, 255, 255)', fixed: true}).sent[0].bottom, '#141414');
 });
