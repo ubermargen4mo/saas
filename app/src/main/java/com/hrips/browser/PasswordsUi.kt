@@ -40,7 +40,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -523,7 +522,7 @@ private fun PasswordsHome(
             IconButton(onClick = onAdd) { Icon(HripsIcons.Add, "Добавить пароль") }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(HripsIcons.MoreVert, "Ещё") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = HripsShapes.ML) {
+                HripsDropdown(expanded = menu, onDismissRequest = { menu = false }) {
                     PwMenuItem("Импорт из CSV", HripsIcons.Download) { menu = false; onImport() }
                     PwMenuItem("Экспорт в CSV", HripsIcons.Share, all.isNotEmpty()) { menu = false; onExport() }
                     PwMenuItem("Не сохранять для сайтов", HripsIcons.Block) { menu = false; onNever() }

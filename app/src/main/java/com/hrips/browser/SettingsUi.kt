@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -201,7 +200,7 @@ internal fun DropdownRow(
                 }
             },
         )
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = HripsShapes.ML) {
+        HripsDropdown(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { (id, label) ->
                 DropdownMenuItem(
                     text = { Text(label, style = MaterialTheme.typography.bodyLarge) },

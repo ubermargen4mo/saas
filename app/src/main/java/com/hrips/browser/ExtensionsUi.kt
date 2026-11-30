@@ -629,8 +629,9 @@ fun ExtensionPopupDialog(popup: ExtPopup, onClose: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            shape = HripsShapes.L,
+            shape = HripsShapes.XL,
             color = cs.surfaceContainerHigh,
+            contentColor = cs.onSurface,
             modifier = Modifier.padding(16.dp).widthIn(max = 420.dp).fillMaxWidth().heightIn(max = 620.dp),
         ) {
             Column {

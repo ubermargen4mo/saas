@@ -14,9 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -64,11 +62,9 @@ internal fun AdaptiveMenu(
 ) {
     val cs = MaterialTheme.colorScheme
     if (!wide) {
-        ModalBottomSheet(
+        HripsSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
-            containerColor = cs.surfaceContainerLow,
-            shape = HripsShapes.XL,
             content = content,
         )
         return
@@ -107,8 +103,8 @@ internal fun AdaptiveMenu(
         ) {
             Surface(
                 modifier = Modifier.width(MenuWidth).heightIn(max = maxHeight),
-                shape = RoundedCornerShape(28.dp),
-                color = cs.surfaceContainerLow,
+                shape = HripsShapes.L,
+                color = cs.surfaceContainerHigh,
                 contentColor = cs.onSurface,
                 shadowElevation = 8.dp,
                 border = BorderStroke(0.5.dp, cs.onSurface.copy(alpha = 0.10f)),

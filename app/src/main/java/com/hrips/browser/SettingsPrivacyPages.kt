@@ -63,21 +63,20 @@ internal fun PrivacyPage(browser: Browser, app: HripsApp, onBack: () -> Unit) {
         val okCount = checks.count { it.ok }
         val allOk = okCount == checks.size
         val tone = when {
-            allOk -> StatusOk
-            okCount * 3 <= checks.size -> StatusBad
-            else -> StatusWarn
+            allOk -> StatusKind.OK
+            okCount * 3 <= checks.size -> StatusKind.ERROR
+            else -> StatusKind.WARNING
         }
         Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             StatusRing(
                 filled = okCount, total = checks.size,
-                center = tone,
-                arc = tone,
+                status = tone,
                 icon = if (allOk) HripsIcons.Check else HripsIcons.Alert,
                 size = 120.dp,
             )
             Spacer(Modifier.height(20.dp))
             Text(
-                if (allOk) "Защита включена" else if (tone == StatusBad) "Защита почти не включена" else "Защиту можно улучшить",
+                if (allOk) "Защита включена" else if (tone == StatusKind.ERROR) "Защита почти не включена" else "Защиту можно улучшить",
                 style = MaterialTheme.typography.headlineSmall,
                 textAlign = TextAlign.Center,
             )

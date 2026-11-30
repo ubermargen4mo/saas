@@ -133,10 +133,8 @@ fun ContextMenuSheet(info: ContextInfo, browser: Browser, onDismiss: () -> Unit)
     val previewUrl = media?.takeIf { info.type == ContextElement.TYPE_VIDEO && isHttp(it) && !priv }
     var previewFailed by remember(previewUrl) { mutableStateOf(false) }
 
-    ModalBottomSheet(
+    HripsSheet(
         onDismissRequest = onDismiss,
-        containerColor = cs.surfaceContainerLow,
-        shape = HripsShapes.XL,
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
             if (previewUrl != null && !previewFailed) {

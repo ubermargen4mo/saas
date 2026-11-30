@@ -42,7 +42,7 @@ internal fun PermissionsSummary(perms: List<SystemPerm>, onClick: () -> Unit, mo
             Text(
                 if (ok == perms.size) "Все права выданы" else "Выдано $ok из ${perms.size}",
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (ok == perms.size) StatusOk else cs.onSurfaceVariant,
+                color = if (ok == perms.size) statusColors(StatusKind.OK).foreground else cs.onSurfaceVariant,
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -61,7 +61,7 @@ internal fun PermissionsSummary(perms: List<SystemPerm>, onClick: () -> Unit, mo
 @Composable
 private fun PermissionRing(p: SystemPerm, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
-    val tone = if (p.granted) StatusOk else StatusWarn
+    val tone = statusColors(if (p.granted) StatusKind.OK else StatusKind.WARNING).foreground
     val track = cs.onSurface.copy(alpha = 0.10f)
     PressSurface(
         onClick = onClick,
@@ -97,7 +97,7 @@ private fun PermissionRing(p: SystemPerm, onClick: () -> Unit, modifier: Modifie
                 Text(
                     if (p.granted) "Разрешено" else "Нет доступа",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (p.granted) StatusOk else StatusWarn,
+                    color = tone,
                     maxLines = 1,
                 )
             }

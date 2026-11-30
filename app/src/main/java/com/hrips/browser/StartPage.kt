@@ -282,7 +282,7 @@ fun StartPage(store: Store, wallpaper: ImageBitmap?, onOpen: (String) -> Unit, o
                             color = textColor,
                         )
                     }
-                    DropdownMenu(expanded = menuKey == k, onDismissRequest = { if (menuKey == k) menuKey = null }) {
+                    HripsDropdown(expanded = menuKey == k, onDismissRequest = { if (menuKey == k) menuKey = null }) {
                         DropdownMenuItem(
                             text = { Text("Изменить") },
                             leadingIcon = { Icon(HripsIcons.Pencil, null, Modifier.size(20.dp)) },
