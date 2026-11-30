@@ -27,10 +27,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 
-internal data class GlassFrame(val image: ImageBitmap, val x: Int, val y: Int, val width: Int, val height: Int)
+internal data class GlassFrame(val image: ImageBitmap, val x: Int, val y: Int, val width: Int, val height: Int, val scrollEpoch: Int = 0)
 
 /** Samples only a downscaled strip of the Gecko surface. Never grabs the whole window or private pages. */
-internal class CapsuleGlass {
+internal class CapsuleGlass(
+    private val currentScrollEpoch: () -> Int = { 0 },
+    val opacity: () -> Float = { 0.82f },
+) {
     var frame by mutableStateOf<GlassFrame?>(null)
         private set
     private var inFlight = false
@@ -41,7 +44,10 @@ internal class CapsuleGlass {
         frame = null
     }
 
-    fun capture(view: View?, bandHeight: Int, allowed: () -> Boolean) {
+    /** Never draw a copied frame once Gecko has scrolled past it. */
+    fun currentFrame(): GlassFrame? = frame?.takeIf { it.scrollEpoch == currentScrollEpoch() }
+
+    fun capture(view: View?, bandHeight: Int, radiusPx: Float, allowed: () -> Boolean) {
         if (inFlight || !allowed()) return
         val source = view?.let(::findSurface) ?: return
         if (!source.isAttachedToWindow || !source.holder.surface.isValid) return
@@ -53,17 +59,18 @@ internal class CapsuleGlass {
         val position = IntArray(2).also { source.getLocationInWindow(it) }
         val factor = maxOf(4, (width + 239) / 240)
         val bitmap = Bitmap.createBitmap(maxOf(1, width / factor), maxOf(1, strip.height() / factor), Bitmap.Config.ARGB_8888)
+        val scrollEpoch = currentScrollEpoch()
         val ticket = generation
         inFlight = true
         try {
             PixelCopy.request(source, strip, bitmap, { result ->
                 val blurred = result == PixelCopy.SUCCESS && runCatching {
-                    blur(bitmap, (factor / 5 + 2).coerceIn(2, 4))
+                    blur(bitmap, (radiusPx / factor).roundToInt().coerceIn(1, 24))
                 }.isSuccess
                 main.post {
                     inFlight = false
                     if (blurred && generation == ticket && allowed() && source.isAttachedToWindow) {
-                        frame = GlassFrame(bitmap.asImageBitmap(), position[0], position[1] + top, width, strip.height())
+                        frame = GlassFrame(bitmap.asImageBitmap(), position[0], position[1] + top, width, strip.height(), scrollEpoch)
                     } else {
                         bitmap.recycle()
                     }
@@ -127,12 +134,12 @@ internal class CapsuleGlass {
 internal fun CapsuleBackdrop(glass: CapsuleGlass, tint: Color) {
     var origin by remember { mutableStateOf(Offset.Unspecified) }
     Canvas(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }) {
-        val sample = glass.frame
+        val sample = glass.currentFrame()
         val at = origin
         if (sample != null && at.x.isFinite() && at.y.isFinite()) {
             drawImage(sample.image, dstOffset = IntOffset((sample.x - at.x).roundToInt(), (sample.y - at.y).roundToInt()),
                 dstSize = IntSize(sample.width, sample.height))
         }
-        drawRect(tint.copy(alpha = if (sample != null) 0.82f else 0.94f))
+        drawRect(tint.copy(alpha = glass.opacity()))
     }
 }

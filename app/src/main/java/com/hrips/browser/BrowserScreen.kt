@@ -618,22 +618,27 @@ fun BrowserScreen(browser: Browser) {
     }
 
     val glassEnabled = !fs && !wide && store.glassCapsule
-    val glass = remember(tab.id, tab.session, tab.capsuleNavigation) { CapsuleGlass() }
-    val collapseForGlass by rememberUpdatedState(collapsed)
+    val glass = remember(tab.id, tab.session, tab.capsuleNavigation) {
+        CapsuleGlass({ tab.capsuleScrollEpoch }, { store.capsuleOpacity / 100f })
+    }
+    val blurPx = with(density) { store.capsuleBlur.dp.toPx() }
     val captureEnabled = glassEnabled && !tab.home && !tab.isPrivate && !tab.errorPage && !overlayOpen &&
-        !imeShown && browser.isAppVisible && !stubOn && tab.capsulePainted
+        !imeShown && browser.isAppVisible && !stubOn && tab.capsulePainted &&
+        store.capsuleBlur > 0 && store.capsuleOpacity < 100
     val visibleCapture by rememberUpdatedState(captureEnabled)
     val currentGlass by rememberUpdatedState(glass)
     val captureBand = navBottomPx + with(density) { 130.dp.roundToPx() }
-    LaunchedEffect(glass, captureEnabled, captureBand) {
-        if (!captureEnabled) {
+    LaunchedEffect(glass, captureEnabled, captureBand, blurPx) {
+        glass.reset()
+        if (!captureEnabled) return@LaunchedEffect
+        // During motion show the actual Gecko surface through the tint, not a frozen copy.
+        // Only sample after scroll and toolbar layout have settled.
+        snapshotFlow { tab.capsuleScrollEpoch to barClipDp.value }.collectLatest { (epoch, clip) ->
             glass.reset()
-            return@LaunchedEffect
-        }
-        // Conflate scroll events; no periodic capture while the page is still, or when glass is off.
-        snapshotFlow { Triple(tab.capsuleScroll, tab.loading, collapseForGlass) }.collect {
-            glass.capture(viewRef[0], captureBand) { visibleCapture && browser.isAppVisible && currentGlass === glass }
-            delay(100)
+            delay(180)
+            glass.capture(viewRef[0], captureBand, blurPx) {
+                visibleCapture && browser.isAppVisible && currentGlass === glass && tab.capsuleScrollEpoch == epoch && barClipDp.value == clip
+            }
         }
     }
 

@@ -23,6 +23,8 @@ import com.hrips.browser.HripsTheme
 import com.hrips.browser.THEME_MODE_LIGHT
 import java.io.File
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -38,6 +40,16 @@ class GlassFixtureScreens : Tour("review") {
     private fun fixture(w: Int, h: Int): Bitmap {
         val pixels = IntArray(w*h) { colors[((it % w) * 16 / w + (it / w) * 6 / h) % colors.size].toArgb() }
         return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
+    }
+
+    @Test fun glassFrameIsHiddenAsSoonAsPageScrolls() {
+        var epoch = 0
+        val glass = CapsuleGlass(currentScrollEpoch = { epoch })
+        val frame = GlassFrame(fixture(8, 8).asImageBitmap(), 0, 0, 40, 40)
+        setState(glass, "frame", frame)
+        assertSame(frame, glass.currentFrame())
+        epoch++
+        assertNull(glass.currentFrame())
     }
 
     @Test fun glassWithBlurredSample() {

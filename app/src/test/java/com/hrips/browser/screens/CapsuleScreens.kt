@@ -1,10 +1,15 @@
 package com.hrips.browser.screens
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import com.hrips.browser.Store
+import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.performTextInput
 import com.hrips.browser.Entry
 import com.hrips.browser.THEME_MODE_LIGHT
@@ -28,7 +33,18 @@ class CapsuleScreens : Tour("review") {
         click("По сайту")
         assertTrue(app.store.glassCapsule)
         assertTrue(app.store.capsuleFollowsSite)
-        compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.85f, endY = bottom * 0.57f, durationMillis = 600) }
+        click("Тёмная страница")
+        compose.onNodeWithText("Тёмная страница").assertIsSelected()
+        val blur = compose.onNodeWithContentDescription("Размытие")
+        val opacity = compose.onNodeWithContentDescription("Непрозрачность")
+        blur.performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(24f) }
+        opacity.performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(74f) }
+        compose.runOnIdle {
+            assertEquals(24, app.store.capsuleBlur)
+            assertEquals(74, app.store.capsuleOpacity)
+            assertEquals(24, Store(app).capsuleBlur)
+            assertEquals(74, Store(app).capsuleOpacity)
+        }
         shot("01_settings")
     }
 
