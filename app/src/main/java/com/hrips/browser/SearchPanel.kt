@@ -98,23 +98,30 @@ private class TopHit(val url: String, val host: String, val subtitle: String)
 private fun normalizeTyped(q: String): String =
     q.trim().lowercase().removePrefix("https://").removePrefix("http://").removePrefix("www.")
 
-private fun findTopHit(store: Store, q: String, incognito: Boolean): TopHit? {
+private suspend fun findTopHit(store: Store, q: String, incognito: Boolean): TopHit? {
     val typed = normalizeTyped(q)
     if (typed.isEmpty() || typed.contains(' ')) return null
     val pools = buildList<Pair<String, List<Entry>>> {
         add("Плитка" to store.speedDial.toList())
         add("Закладка" to store.bookmarks.toList())
-        if (!incognito) add("Из истории" to store.history.toList())
+    }
+    fun result(e: Entry, host: String, label: String, strict: Boolean): TopHit {
+        val origin = Uri.parse(e.url).let { "${it.scheme}://${it.encodedAuthority?.substringAfterLast('@') ?: it.host}" }
+        return TopHit(if (strict) origin else e.url, host, label + if (e.title.isNotBlank() && !strict) " · " + e.title else "")
     }
     for (strict in listOf(true, false)) {
         for ((label, list) in pools) {
             for (e in list) {
                 val host = siteKey(e.url) ?: continue
                 val hit = if (strict) host.startsWith(typed) else host.contains(typed) || e.title.contains(typed, ignoreCase = true)
-                if (!hit) continue
-                val origin = runCatching { Uri.parse(e.url).let { "${it.scheme}://${it.host}" } }.getOrDefault(e.url)
-                return TopHit(if (strict) origin else e.url, host, label + if (e.title.isNotBlank() && !strict) " · " + e.title else "")
+                if (hit) return result(e, host, label, strict)
             }
+        }
+        if (!incognito) {
+            val entry = try { store.history.topHit(typed, strict) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { null }
+            if (entry != null) siteKey(entry.url)?.let { return result(entry, it, "Из истории", strict) }
         }
     }
     if (!isSearch(q)) return TopHit(toUrl(q), typed.substringBefore('/'), "Открыть адрес")
@@ -183,7 +190,11 @@ fun SearchPanel(
         if (text.isNotBlank()) onSubmit(text.trim(), engine)
     }
 
-    val topHit = if (typing) remember(q, incognito, store.history.size, store.bookmarks.size) { findTopHit(store, q, incognito) } else null
+    val historyRevision = if (incognito) 0 else store.history.revision.intValue
+    var topHit by remember(q, incognito) { mutableStateOf<TopHit?>(null) }
+    LaunchedEffect(q, typing, incognito, historyRevision, store.bookmarks.size, store.speedDial.size) {
+        if (typing) { delay(75); topHit = findTopHit(store, q, incognito) }
+    }
     val chips: List<Chip> = if (typing) {
         val local = (if (incognito) emptyList() else store.searches.toList()).filter { it.contains(q, ignoreCase = true) && !it.equals(q, ignoreCase = true) }.take(3)
         val net = remote.filter { r -> !r.equals(q, ignoreCase = true) && local.none { it.equals(r, ignoreCase = true) } }

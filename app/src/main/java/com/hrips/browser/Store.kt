@@ -40,7 +40,6 @@ class TabSnap(
 class TabRestore(val tabs: List<TabSnap>, val index: Int)
 
 private const val TABS_FILE = "tabs.json"
-private const val HISTORY_SAVE_DELAY_MS = 3_000L
 private const val TAB_SCHEMA_VERSION = 1
 private const val MAX_TAB_STATE_FILE_BYTES = 32L * 1024L * 1024L
 
@@ -105,8 +104,8 @@ class Store(context: Context) {
         List(arr.length()) { arr.getString(it) }
     }.getOrDefault(emptyList())
 
-    // История, закладки и плитки лежат отдельно от настроек: SharedPreferences переписывает файл целиком,
-    // и раньше каждое переключение настройки заново сохраняло сотни записей истории (и ждало этого в onStop).
+    // Закладки и плитки лежат отдельно от настроек: SharedPreferences переписывает файл целиком,
+    // а из старого файла также один раз переносится история в SQLite.
     private val listPrefs = context.getSharedPreferences("hrips_lists", Context.MODE_PRIVATE)
     private val tabsFile = java.io.File(context.filesDir, TABS_FILE)
     private val tabsTmpFile = java.io.File(context.filesDir, "$TABS_FILE.tmp")
@@ -136,7 +135,7 @@ class Store(context: Context) {
     }
 
     val bookmarks = mutableStateListOf<Entry>()
-    val history = mutableStateListOf<Entry>()
+    internal val history = HistoryDatabase(context, listPrefs, prefs) { load("history", listPrefs.getString("history", null) ?: prefs.getString("history", "[]")) }
     val speedDial = mutableStateListOf<Entry>()
     val searches = mutableStateListOf<String>()
 
@@ -159,6 +158,22 @@ class Store(context: Context) {
         if (mode == themeMode) return
         themeMode = mode
         put("theme_mode", mode)
+    }
+
+    var glassCapsule by mutableStateOf(prefs.getBoolean("phone_capsule_glass", false))
+        private set
+
+    fun updateGlassCapsule(on: Boolean) {
+        glassCapsule = on
+        put("phone_capsule_glass", on)
+    }
+
+    var capsuleFollowsSite by mutableStateOf(prefs.getBoolean("phone_capsule_site", false))
+        private set
+
+    fun updateCapsuleFollowsSite(on: Boolean) {
+        capsuleFollowsSite = on
+        put("phone_capsule_site", on)
     }
 
     var keepPageInBackground by mutableStateOf(prefs.getBoolean("keep_page_bg", true))
@@ -574,7 +589,6 @@ class Store(context: Context) {
         searches.addAll(readStrings("searches"))
         migrateLists()
         bookmarks.addAll(load("bookmarks"))
-        history.addAll(load("history"))
         if (listPrefs.contains("dial")) {
             speedDial.addAll(load("dial"))
         } else {
@@ -590,7 +604,7 @@ class Store(context: Context) {
     }
 
     private fun migrateLists() {
-        val keys = listOf("bookmarks", "history", "dial").filter { prefs.contains(it) }
+        val keys = listOf("bookmarks", "dial").filter { prefs.contains(it) }
         if (keys.isEmpty()) return
         val toLists = listPrefs.edit()
         keys.forEach { k -> if (!listPrefs.contains(k)) toLists.putString(k, prefs.getString(k, "[]")) }
@@ -598,8 +612,8 @@ class Store(context: Context) {
         prefs.edit().apply { keys.forEach { remove(it) } }.apply()
     }
 
-    private fun load(key: String): List<Entry> = runCatching {
-        val arr = JSONArray(listPrefs.getString(key, "[]"))
+    private fun load(key: String, json: String? = listPrefs.getString(key, "[]")): List<Entry> = runCatching {
+        val arr = JSONArray(json)
         (0 until arr.length()).mapNotNull {
             runCatching {
                 val o = arr.getJSONObject(it)
@@ -643,26 +657,6 @@ class Store(context: Context) {
         }
     }
 
-    private val historySaveTask = Runnable { saveHistoryNow() }
-    private var historyDirty = false
-
-    private fun scheduleHistorySave() {
-        historyDirty = true
-        val handler = MainThread.handler
-        handler.removeCallbacks(historySaveTask)
-        handler.postDelayed(historySaveTask, HISTORY_SAVE_DELAY_MS)
-    }
-
-    private fun saveHistoryNow() {
-        MainThread.handler.removeCallbacks(historySaveTask)
-        historyDirty = false
-        save("history", history)
-    }
-
-    fun flushPendingSaves() {
-        if (historyDirty) saveHistoryNow()
-    }
-
     fun setSearchEngine(e: SearchEngine) {
         SearchEngines.current = e
         put("engine", e.name)
@@ -691,42 +685,11 @@ class Store(context: Context) {
         save("bookmarks", bookmarks)
     }
 
-    // Для подсветки посещённых ссылок: набор адресов из истории, пересобирается только когда история изменилась.
-    private var visitedStamp = Long.MIN_VALUE
-    private var visitedSet: HashSet<String> = HashSet()
-
-    private fun visitKey(url: String): String {
-        val hash = url.indexOf('#')
-        return (if (hash >= 0) url.substring(0, hash) else url).trimEnd('/')
-    }
-
-    /** Была ли эта страница в истории (без учёта якоря и закрывающего слэша). Вызывать из главного потока. */
-    fun isVisited(url: String): Boolean {
-        val stamp = history.size * 31L + (history.firstOrNull()?.time ?: 0L)
-        if (stamp != visitedStamp) {
-            visitedSet = history.mapTo(HashSet()) { visitKey(it.url) }
-            visitedStamp = stamp
-        }
-        return visitKey(url) in visitedSet
-    }
-
     fun addHistory(url: String, title: String) {
-        if (url.isBlank() || url.startsWith("about:", ignoreCase = true)) return
-        history.removeAll { it.url == url }
-        history.add(0, Entry(url, title, System.currentTimeMillis()))
-        while (history.size > 500) history.removeAt(history.lastIndex)
-        scheduleHistorySave()
+        if (siteKey(url) != null) history.add(Entry(url, title, System.currentTimeMillis()))
     }
 
-    fun removeHistory(e: Entry) {
-        history.remove(e)
-        saveHistoryNow()
-    }
-
-    fun clearHistory() {
-        history.clear()
-        saveHistoryNow()
-    }
+    fun clearHistory(onDone: ((Boolean) -> Unit)? = null) = history.clear(onDone)
 
     fun addDial(url: String, title: String) {
         speedDial.add(Entry(url, title, System.currentTimeMillis()))
@@ -781,6 +744,7 @@ class Store(context: Context) {
      */
     @android.annotation.SuppressLint("ApplySharedPref")
     fun flushToDiskBlocking() {
+        history.flushBlocking()
         runCatching { io.submit {}.get(10, java.util.concurrent.TimeUnit.SECONDS) }
         prefs.edit().commit()
         listPrefs.edit().commit()

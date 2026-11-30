@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
@@ -32,7 +34,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +64,7 @@ internal fun ListPage(
     header: (@Composable () -> Unit)? = null,
     listModifier: Modifier = Modifier,
     side: (@Composable () -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState(),
     content: LazyListScope.() -> Unit,
 ) {
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -84,6 +91,7 @@ internal fun ListPage(
                     contentPadding = PaddingValues(start = HripsLayout.PageGutter, end = HripsLayout.PageGutter, bottom = 32.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    state = listState,
                     content = content,
                 )
             }
@@ -228,7 +236,7 @@ private fun DayRow(title: String, count: Int, selected: Boolean, onClick: () -> 
 
 @Composable
 private fun HistoryDays(
-    groups: List<Pair<Long, List<Entry>>>,
+    groups: List<VisitDay>,
     total: Int,
     selected: Long?,
     today: Long,
@@ -241,8 +249,8 @@ private fun HistoryDays(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         item(key = "all") { DayRow("Все дни", total, selected == null) { onSelect(null) } }
-        items(groups, key = { it.first }) { (day, list) ->
-            DayRow(dayTitle(context, day, today, short = true), list.size, selected == day) { onSelect(day) }
+        items(groups, key = { it.start }) { (day, count) ->
+            DayRow(dayTitle(context, day, today, short = true), count, selected == day) { onSelect(day) }
         }
     }
 }
@@ -274,44 +282,100 @@ fun HistoryScreen(store: Store, onOpen: (String) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var confirmClear by remember { mutableStateOf(false) }
-    val all by remember(store) { derivedStateOf { store.history.toList() } }
-    val shown = remember(all, query) { filterEntries(all, query) }
-    val today = remember(all) { startOfDay(System.currentTimeMillis()) }
-    val groups = remember(shown) {
-        val out = ArrayList<Pair<Long, MutableList<Entry>>>()
-        for (e in shown) {
-            val d = startOfDay(e.time)
-            if (out.lastOrNull()?.first == d) out.last().second.add(e) else out.add(d to mutableListOf(e))
+    val db = store.history
+    val revision = db.revision.intValue
+    val wide = isWideWindow()
+    val listState = rememberLazyListState()
+    var pickedDay by remember { mutableStateOf<Long?>(null) }
+    val selectedDay = pickedDay.takeIf { wide }
+    val end = remember(selectedDay) { selectedDay?.let { day -> Calendar.getInstance().run {
+        timeInMillis = day
+        add(Calendar.DAY_OF_YEAR, 1)
+        timeInMillis
+    } } }
+    var count by remember(db) { mutableStateOf<Int?>(null) }
+    var days by remember(db) { mutableStateOf<List<VisitDay>>(emptyList()) }
+    var visits by remember(db, query, selectedDay) { mutableStateOf<List<Visit>>(emptyList()) }
+    var loading by remember(db, query, selectedDay, revision) { mutableStateOf(true) }
+    var failed by remember(db, query, selectedDay, revision) { mutableStateOf(false) }
+    var retry by remember { mutableStateOf(0) }
+    val today = startOfDay(System.currentTimeMillis())
+
+    LaunchedEffect(query, selectedDay) { listState.scrollToItem(0) }
+    LaunchedEffect(db, revision, query, wide, retry) {
+        try {
+            if (query.isNotBlank()) delay(120)
+            count = db.count()
+            days = if (wide) db.days(query) else emptyList()
+            if (wide && pickedDay != null && days.none { it.start == pickedDay }) pickedDay = null
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { AppLog.w("History", "Не удалось прочитать сводку истории", e) }
+    }
+    LaunchedEffect(db, revision, query, selectedDay, end, retry) {
+        loading = true
+        failed = false
+        try {
+            if (query.isNotBlank()) delay(120)
+            val alreadyLoaded = visits.size
+            val loaded = ArrayList<Visit>()
+            var after: Visit? = null
+            do {
+                val page = db.page(query, selectedDay, end, after)
+                loaded.addAll(page)
+                after = page.lastOrNull()
+                val atEnd = page.size < HistoryDatabase.PAGE_SIZE
+                // A deletion or new visit should not yank the user back to the first page.
+                if (!atEnd && loaded.size < alreadyLoaded) continue
+                visits = loaded.toList()
+                loading = false
+                if (atEnd) break
+                val prefetchIds = page.takeLast(12).mapTo(HashSet()) { it.id }
+                snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { (it.key as? Long)?.let(prefetchIds::contains) == true } }.first { it }
+            } while (true)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            loading = false
+            failed = true
+            AppLog.w("History", "Не удалось прочитать историю", e)
+        }
+    }
+    val groups = remember(visits) {
+        val out = ArrayList<Pair<Long, MutableList<Visit>>>()
+        for (v in visits) {
+            val day = startOfDay(v.entry.time)
+            if (out.lastOrNull()?.first == day) out.last().second.add(v) else out.add(day to mutableListOf(v))
         }
         out
     }
-    val wide = isWideWindow()
-    var pickedDay by remember { mutableStateOf<Long?>(null) }
-    val selectedDay = pickedDay?.takeIf { d -> groups.any { it.first == d } }
-    val visibleGroups = if (wide && selectedDay != null) groups.filter { it.first == selectedDay } else groups
 
     ListPage(
         title = "История",
         onBack = onBack,
         actions = {
-            if (all.isNotEmpty()) {
+            if ((count ?: 0) > 0 || visits.isNotEmpty()) {
                 IconButton(onClick = { confirmClear = true }) { Icon(HripsIcons.Trash, "Очистить историю") }
             }
         },
-        side = if (wide && groups.isNotEmpty()) ({ HistoryDays(groups, shown.size, selectedDay, today) { pickedDay = it } }) else null,
+        side = if (wide && days.isNotEmpty()) ({ HistoryDays(days, days.sumOf { it.count }, selectedDay, today) { pickedDay = it } }) else null,
+        listState = listState,
     ) {
-        searchItem(all.isNotEmpty(), "Поиск в истории", query, 4.dp) { query = it }
-        emptyItems(all.isEmpty(), shown.isEmpty()) {
+        searchItem(count != 0 || query.isNotBlank(), "Поиск в истории", query, 4.dp) { query = it }
+        if (failed) item(key = "error") {
+            HripsTextButton(onClick = { retry++ }) { Text("Не удалось загрузить историю. Повторить") }
+        } else if (loading && visits.isEmpty()) item(key = "loading") {
+            Text("Загрузка…", Modifier.padding(top = 24.dp))
+        } else emptyItems(visits.isEmpty() && query.isBlank() && selectedDay == null, visits.isEmpty()) {
             EmptyState(
                 HripsIcons.History, "История пуста",
                 "Здесь появятся страницы, которые вы открывали. Приватные вкладки сюда не попадают.",
                 Modifier.padding(top = 56.dp), badge = Badge.CLOVER,
             )
         }
-        for ((day, list) in visibleGroups) {
+        for ((day, list) in groups) {
             item(key = "day$day") { PageHeaderText(dayTitle(context, day, today)) }
-            itemsIndexed(list, key = { _, e -> e.url }) { i, e ->
-                EntryRow(e, segShape(i, list.size), showTime = true, onOpen = { onOpen(e.url) }, onRemove = { store.removeHistory(e) })
+            itemsIndexed(list, key = { _, v -> v.id }) { i, v ->
+                EntryRow(v.entry, segShape(i, list.size), showTime = true,
+                    onOpen = { onOpen(v.entry.url) }, onRemove = { db.remove(v.id) })
             }
         }
     }
@@ -321,9 +385,12 @@ fun HistoryScreen(store: Store, onOpen: (String) -> Unit, onBack: () -> Unit) {
             icon = HripsIcons.Trash,
             onDismissRequest = { confirmClear = false },
             title = { Text("Очистить историю?") },
-            text = { Text("Все посещённые страницы (${all.size}) будут удалены из списка. Закладки и загрузки не затрагиваются.") },
+            text = { Text("Все записи о посещениях будут удалены. Закладки и загрузки не затрагиваются.") },
             confirmButton = {
-                HripsTextButton(onClick = { confirmClear = false; store.clearHistory(); Notices.show("История очищена") }) { Text("Очистить") }
+                HripsTextButton(onClick = {
+                    confirmClear = false
+                    store.clearHistory { ok -> Notices.show(if (ok) "История очищена" else "Не удалось очистить историю") }
+                }) { Text("Очистить") }
             },
             dismissButton = { HripsTextButton(onClick = { confirmClear = false }) { Text("Отмена") } },
         )

@@ -576,7 +576,7 @@ fun BrowserScreen(browser: Browser) {
                             runCatching { it.setVerticalClipping(pageClip[0]) }
                         }
                     },
-                    onRelease = { it.release() },
+                    onRelease = { if (viewRef[0] === it) viewRef[0] = null; it.release() },
                 )
                 TabSwapCover(tab)
                 RestoreCover(tab)
@@ -617,6 +617,26 @@ fun BrowserScreen(browser: Browser) {
         key(tab.id) { FindBottomBar(tab, onClose = { findOpen = false }) }
     }
 
+    val glassEnabled = !fs && !wide && store.glassCapsule
+    val glass = remember(tab.id, tab.session, tab.capsuleNavigation) { CapsuleGlass() }
+    val collapseForGlass by rememberUpdatedState(collapsed)
+    val captureEnabled = glassEnabled && !tab.home && !tab.isPrivate && !tab.errorPage && !overlayOpen &&
+        !imeShown && browser.isAppVisible && !stubOn && tab.capsulePainted
+    val visibleCapture by rememberUpdatedState(captureEnabled)
+    val currentGlass by rememberUpdatedState(glass)
+    val captureBand = navBottomPx + with(density) { 130.dp.roundToPx() }
+    LaunchedEffect(glass, captureEnabled, captureBand) {
+        if (!captureEnabled) {
+            glass.reset()
+            return@LaunchedEffect
+        }
+        // Conflate scroll events; no periodic capture while the page is still, or when glass is off.
+        snapshotFlow { Triple(tab.capsuleScroll, tab.loading, collapseForGlass) }.collect {
+            glass.capture(viewRef[0], captureBand) { visibleCapture && browser.isAppVisible && currentGlass === glass }
+            delay(100)
+        }
+    }
+
     if (!fs && !wide) {
         BottomBar(
             tab = tab,
@@ -648,6 +668,8 @@ fun BrowserScreen(browser: Browser) {
             quickTabs = { browser.contextTabs(tab) },
             onPickTab = pickTab,
             onSwipeSide = swipeTab,
+            siteTone = tab.capsuleColor.takeIf { store.capsuleFollowsSite && !tab.home && !tab.isPrivate && !tab.errorPage },
+            glass = glass.takeIf { glassEnabled },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .then(

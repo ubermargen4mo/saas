@@ -116,7 +116,7 @@ private val index = listOf(
     SettingEntry("Обои главной страницы", "фон картинка фото", SettingsPage.HOME),
     SettingEntry("Иконка приложения", "значок лого креветка синяя оранжевая серая icon", SettingsPage.HOME),
     SettingEntry("Цвет темы", "тема цвет палитра rgb hex акцент оформление material you", SettingsPage.HOME),
-    SettingEntry("Внешний вид", "оформление тема иконка значок обои", SettingsPage.HOME),
+    SettingEntry("Внешний вид", "оформление тема иконка значок обои нижняя панель капсула матовое стекло размытие цвет сайта", SettingsPage.HOME),
     SettingEntry("Вкладки на планшете", "панель вкладок сверху снизу слева скрыть показывать", SettingsPage.HOME),
     SettingEntry("Блокировка рекламы", "реклама ublock origin баннеры адблок", SettingsPage.PRIVACY),
     SettingEntry("Защита от трекеров", "трекеры слежка отслеживание", SettingsPage.PRIVACY),

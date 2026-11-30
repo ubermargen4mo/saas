@@ -203,7 +203,6 @@ class MainActivity : ComponentActivity() {
         FrameJank.stop()
         AppLog.setUiVisible(false)
         hrips.store.markStartupStable()
-        hrips.store.flushPendingSaves()
         browser.onBackground()
         super.onStop()
     }

@@ -120,9 +120,11 @@ internal fun PageOptionsMenu(
         }
     }
 
-    val app by produceState<PageActions.AppTarget?>(null, tab.url, hasSite) {
-        value = if (hasSite) withContext(Dispatchers.Default) { PageActions.appFor(context, tab.url) } else null
+    val pageUrl = tab.url
+    val detectedApp by produceState<PageActions.AppTarget?>(null, pageUrl, hasSite) {
+        value = if (hasSite) withContext(Dispatchers.Default) { PageActions.appFor(context, pageUrl) } else null
     }
+    val app = detectedApp?.takeIf { it.url == pageUrl }
     val appIcon: ImageBitmap? = remember(app) { app?.icon?.toIconBitmap(96) }
 
     val saved = store.isBookmarked(tab.url)
@@ -171,7 +173,7 @@ internal fun PageOptionsMenu(
                 HripsIcons.Open,
                 if (name != null) "Открыть в $name" else "Открыть в приложении",
                 leading = appLeading,
-            ) { PageActions.openInApp(context, tab.url) })
+            ) { PageActions.openInApp(context, pageUrl, app) })
         }
         add(item(HripsIcons.FilePdf, "Сохранить как PDF") { PageActions.savePdf(tab, browser.downloads) })
         add(item(HripsIcons.Print, "Распечатать страницу") { PagePrint.print(context, tab) })

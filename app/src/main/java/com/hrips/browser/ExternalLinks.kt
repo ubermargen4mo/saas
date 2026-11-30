@@ -2,11 +2,7 @@ package com.hrips.browser
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.content.pm.ResolveInfo
 import android.net.Uri
-import android.os.Build
-import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -48,47 +44,17 @@ class ExternalLinks(private val context: Context, private val openInAppsMode: ()
         val target = Uri.parse(uri)
         val host = target.host?.lowercase() ?: return false
         val fromHost = Uri.parse(fromUrl).host?.lowercase()
-        if (fromHost != null && sameSite(host, fromHost)) return false
-        val pm = context.packageManager
-        val (pkg, label) = try {
-            val probe = Intent(Intent.ACTION_VIEW, target).addCategory(Intent.CATEGORY_BROWSABLE)
-            val browsers = browserPackages(pm)
-            val app = query(pm, probe).firstOrNull {
-                val p = it.activityInfo.packageName
-                p != context.packageName && p !in browsers
-            } ?: return false
-            app.activityInfo.packageName to app.loadLabel(pm).toString()
-        } catch (e: Exception) {
-            AppLog.w(TAG, "Не удалось найти приложение для ссылки", e)
-            return false
-        }
+        val app = PageActions.appFor(context, uri, loadIcon = false) ?: return false
+        // Let an ordinary page link to a dedicated app route on the same site,
+        // without intercepting every click on sites whose app claims the whole domain.
+        if (fromHost != null && sameSite(host, fromHost) &&
+            PageActions.appFor(context, fromUrl, loadIcon = false)?.packageName == app.packageName) return false
         val intent = Intent(Intent.ACTION_VIEW, target).addCategory(Intent.CATEGORY_BROWSABLE)
-            .setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .setPackage(app.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (mode == MODE_ALWAYS) return start(intent)
-        pending = ExternalRequest(uri, intent, uri, appLabel = label, web = true)
+        pending = ExternalRequest(uri, intent, uri, appLabel = app.label, web = true)
         return true
     }
-
-    private var browsersCache: Set<String>? = null
-    private var browsersCachedAt = 0L
-
-    private fun browserPackages(pm: PackageManager): Set<String> {
-        val now = SystemClock.elapsedRealtime()
-        browsersCache?.let { if (now - browsersCachedAt < BROWSERS_CACHE_MS) return it }
-        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
-        return query(pm, probe).map { it.activityInfo.packageName }.toSet().also {
-            browsersCache = it
-            browsersCachedAt = now
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun query(pm: PackageManager, intent: Intent): List<ResolveInfo> =
-        if (Build.VERSION.SDK_INT >= 33) {
-            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
-        } else {
-            pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-        }
 
     private fun sameSite(a: String, b: String): Boolean {
         if (a == b || a.endsWith(".$b") || b.endsWith(".$a")) return true
@@ -139,7 +105,6 @@ class ExternalLinks(private val context: Context, private val openInAppsMode: ()
     }
 
     companion object {
-        private const val BROWSERS_CACHE_MS = 10 * 60_000L
         const val MODE_NEVER = 0
         const val MODE_ASK = 1
         const val MODE_ALWAYS = 2

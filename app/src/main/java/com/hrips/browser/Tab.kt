@@ -84,7 +84,7 @@ class Tab(
     openNow: Boolean = true,
     deferOpen: Boolean = false,
     sharedContextId: String? = null,
-    private val isVisited: (String) -> Boolean = { false },
+    private val visited: (Array<String>, (BooleanArray) -> Unit) -> Unit = { urls, done -> done(BooleanArray(urls.size)) },
     /** Сессия закрыта или выгружена: её незаданные вопросы и запросы разрешений нужно снять. */
     private val onSessionGone: (GeckoSession) -> Unit = {},
 ) {
@@ -105,6 +105,15 @@ class Tab(
     private var modeHost: String? = siteKey(rawStartUrl)
     private val localDesktop = HashMap<String, Boolean>()
     var themeColor by mutableStateOf<androidx.compose.ui.graphics.Color?>(null)
+    internal var capsuleColor by mutableStateOf<androidx.compose.ui.graphics.Color?>(null)
+        private set
+    internal var capsuleNavigation by mutableIntStateOf(0)
+        private set
+    internal var capsuleScroll by mutableIntStateOf(0)
+        private set
+    internal var capsulePainted by mutableStateOf(false)
+        private set
+    private var capsuleUrl: String? = null
     private var themeHost: String? = null
     var thumbnail by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     var home by mutableStateOf(!popup && startUrl.isBlank())
@@ -176,6 +185,8 @@ class Tab(
         val errorNetwork: Boolean,
         val themeColor: androidx.compose.ui.graphics.Color?,
         val themeHost: String?,
+        val capsuleColor: androidx.compose.ui.graphics.Color?,
+        val capsulePainted: Boolean,
         val readerActive: Boolean,
         val translateLang: String?,
         val translated: Boolean,
@@ -431,7 +442,12 @@ class Tab(
             .usePrivateMode(isPrivate)
         contextId?.let { settings.contextId(it) }
         val s = GeckoSession(settings.build())
-        ThemeColor.register(s, id) { c -> if (s === session) themeColor = c }
+        ThemeColor.register(s) { page, top, bottom ->
+            if (s === session && page.substringBefore('#') == (capsuleUrl ?: url).substringBefore('#')) {
+                themeColor = top
+                capsuleColor = bottom
+            }
+        }
         ReaderMode.register(
             s,
             onState = { active -> if (s === session) readerActive = active },
@@ -448,13 +464,21 @@ class Tab(
                 return GeckoResult.fromValue(!isPrivate && topLevel && !failed)
             }
 
-            override fun getVisited(sess: GeckoSession, urls: Array<String>): GeckoResult<BooleanArray>? =
-                GeckoResult.fromValue(BooleanArray(urls.size) { !isPrivate && isVisited(urls[it]) })
+            override fun getVisited(sess: GeckoSession, urls: Array<String>): GeckoResult<BooleanArray> {
+                if (isPrivate || urls.isEmpty()) return GeckoResult.fromValue(BooleanArray(urls.size))
+                val result = GeckoResult<BooleanArray>()
+                visited(urls) { result.complete(it) }
+                return result
+            }
         }
         s.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(sess: GeckoSession, pageUrl: String) {
                 if (sess !== session) return
                 webManifest = null
+                if (siteKey(pageUrl) != siteKey(capsuleUrl ?: url)) capsuleColor = null
+                capsuleUrl = pageUrl
+                capsulePainted = false
+                capsuleNavigation++
                 val host = runCatching { android.net.Uri.parse(pageUrl).host }.getOrNull()
                 if (host == null || host != themeHost) themeColor = null
                 themeHost = host
@@ -477,6 +501,7 @@ class Tab(
                 if (success && !errorPage) {
                     recoverStreak = 0
                     lastRecoverAt = 0L
+                    capsulePainted = true
                     if (!skipVisit) onVisited(url, title)
                 }
             }
@@ -526,6 +551,7 @@ class Tab(
                     errorPage = false
                     errorTarget = null
                     url = newUrl
+                    capsuleUrl = newUrl
                     val host = siteKey(newUrl)
                     if (host != textScaleHost) {
                         textScaleHost = host
@@ -595,7 +621,10 @@ class Tab(
         s.promptDelegate = promptDelegate
         s.scrollDelegate = object : GeckoSession.ScrollDelegate {
             override fun onScrollChanged(sess: GeckoSession, scrollX: Int, scrollY: Int) {
-                if (sess === session) onPageScrolled(scrollY)
+                if (sess === session) {
+                    capsuleScroll = scrollY
+                    onPageScrolled(scrollY)
+                }
             }
         }
         s.contentDelegate = object : GeckoSession.ContentDelegate {
@@ -607,7 +636,9 @@ class Tab(
             }
 
             override fun onFirstContentfulPaint(sess: GeckoSession) {
-                if (sess !== session || paintLogged) return
+                if (sess !== session) return
+                capsulePainted = true
+                if (paintLogged) return
                 paintLogged = true
                 clearRestoringNow()
                 AppLog.i("Page") { "первая отрисовка через ${SystemClock.elapsedRealtime() - navStartedAt} мс после начала загрузки" }
@@ -689,6 +720,7 @@ class Tab(
     }
 
     private fun resetNavState() {
+        capsulePainted = false
         loading = false
         fullscreen = false
         progress = 0
@@ -1056,6 +1088,9 @@ class Tab(
         errorTarget = null
         themeColor = null
         themeHost = null
+        capsuleUrl = null
+        capsuleColor = null
+        capsulePainted = false
         resetReader()
         lazyState = null
         sessionState = null
@@ -1090,7 +1125,7 @@ class Tab(
         session = s, url = url, title = title, canGoBack = canGoBack, canGoForward = canGoForward,
         secure = secure, secureException = secureException, certIssuer = certIssuer,
         errorPage = errorPage, errorTarget = errorTarget, errorNetwork = errorNetwork,
-        themeColor = themeColor, themeHost = themeHost, readerActive = readerActive,
+        themeColor = themeColor, themeHost = themeHost, capsuleColor = capsuleColor, capsulePainted = capsulePainted, readerActive = readerActive,
         translateLang = translateLang, translated = translated, webManifest = webManifest,
         desktopMode = desktopMode, modeHost = modeHost, state = sessionState ?: lazyState,
     )
@@ -1130,6 +1165,9 @@ class Tab(
         errorNetwork = p.errorNetwork
         themeColor = p.themeColor
         themeHost = p.themeHost
+        capsuleUrl = p.url
+        capsuleColor = p.capsuleColor
+        capsulePainted = p.capsulePainted
         readerActive = p.readerActive
         translateLang = p.translateLang
         translated = p.translated
@@ -1204,4 +1242,3 @@ class Tab(
         runCatching { session.close() }
     }
 }
-

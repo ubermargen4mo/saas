@@ -49,9 +49,13 @@ internal fun ClearDataSheet(browser: Browser, onDismiss: () -> Unit) {
             images = runCatching { PageImages.diskUsage(context) }.getOrNull()
         }
     }
-    val historyCount = store.history.size
+    var historyCount by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(store.history.revision.intValue) {
+        historyCount = try { store.history.count() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { null }
+    }
     val searchCount = store.searches.size
-    val historyNote = if (historyCount == 0 && searchCount == 0) "Пока пусто, удалять нечего" else
+    val historyNote = if (historyCount == null) "История посещений и поисковые запросы" else if (historyCount == 0 && searchCount == 0) "Пока пусто, удалять нечего" else
         "Посещённых страниц: $historyCount, поисковых запросов: $searchCount"
     val cacheBytes = (previews?.first ?: 0L) + (images?.first ?: 0L)
     val cacheFiles = (previews?.second ?: 0) + (images?.second ?: 0)
@@ -90,13 +94,20 @@ internal fun ClearDataSheet(browser: Browser, onDismiss: () -> Unit) {
                 shapes = ButtonDefaults.shapes(),
                 enabled = history || cookies || cache,
                 onClick = {
-                    if (history) { store.clearHistory(); store.clearSearches() }
+                    if (history) store.clearSearches()
                     if (history || cache) {
                         TabThumbs.clear(context)
                         PageImages.clear(context)
                         browser.tabs.forEach { it.thumbnail = null }
                     }
-                    browser.clearData(cookies, cache) { Notices.show("Данные очищены") }
+                    val clearCookies = cookies
+                    val clearCache = cache
+                    val clearRest: (Boolean) -> Unit = { ok ->
+                        browser.clearData(clearCookies, clearCache) {
+                            Notices.show(if (ok) "Данные очищены" else "Не удалось очистить историю")
+                        }
+                    }
+                    if (history) store.clearHistory(clearRest) else clearRest(true)
                     onDismiss()
                 },
                 modifier = Modifier.fillMaxWidth().height(56.dp),

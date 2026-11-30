@@ -104,7 +104,7 @@ class Browser(
     private val releaseKeepAlive = Runnable { releaseBackgroundHold() }
     private val warmExpiry = Runnable { refreshPriorityHolds() }
 
-    var isAppVisible = false
+    var isAppVisible by mutableStateOf(false)
         private set
 
     /** Запускает и останавливает службу, которая не даёт системе выгрузить свёрнутую страницу. Задаёт [HripsApp]. */
@@ -382,7 +382,7 @@ class Browser(
         tabId = tabId ?: UUID.randomUUID().toString(),
         desktopFor = { store.isDesktopSite(it) },
         onDesktopSaved = { host, on -> setSiteDesktop(host, on) },
-        onVisited = { u, t -> if (!isPrivate) store.addHistory(u, t) },
+        onVisited = { u, t -> if (!isPrivate && !quitting) store.addHistory(u, t) },
         onStateChanged = { if (!isPrivate) scheduleStateSave() },
         onSessionStateChanged = {
             // В свёрнутом браузере процесс могут выгрузить в любой момент, поэтому состояние пишется сразу.
@@ -405,7 +405,7 @@ class Browser(
         openNow = openNow,
         deferOpen = deferOpen,
         sharedContextId = sharedContextId,
-        isVisited = { store.isVisited(it) },
+        visited = store.history::visited,
         onSessionGone = { s ->
             prompts.forget(s)
             permissions.forget(s)
@@ -694,13 +694,13 @@ class Browser(
         backgroundKeeper?.release()
         downloads.pauseAll()
         var finished = false
+        var historyCleared = !ExitClear.has(mask, ExitClear.HISTORY)
         val finish = finish@{
             if (finished) return@finish
             finished = true
-            store.flushPendingSaves()
             AppExecutors.startThread("hrips-exit") {
-                store.flushToDiskBlocking()
-                if (mask != 0) store.finishExitClear()
+                val saved = runCatching { store.flushToDiskBlocking() }.isSuccess
+                if (saved && mask != 0 && historyCleared) store.finishExitClear()
                 mainHandler.post {
                     activity.finishAndRemoveTask()
                     mainHandler.postDelayed({ kotlin.system.exitProcess(0) }, EXIT_DELAY_MS)
@@ -714,7 +714,7 @@ class Browser(
         store.markExitClearPending(mask)
         // Если движок так и не ответит, выходим всё равно: отметка останется, и очистка доделается при запуске.
         mainHandler.postDelayed({ finish() }, EXIT_CLEAR_TIMEOUT_MS)
-        runExitClear(activity, mask, blockTabSaves = true) { mainHandler.post { finish() } }
+        runExitClear(activity, mask, blockTabSaves = true) { cleared -> mainHandler.post { historyCleared = cleared; finish() } }
     }
 
     /** Доделывает очистку при выходе, если в прошлый раз её прервали. Вызывать до [restore]. */
@@ -723,16 +723,17 @@ class Browser(
         if (mask == 0) return
         AppLog.w("Exit", "прошлая очистка при выходе не закончилась, доделываю: ${ExitClear.describe(mask)}")
         if (ExitClear.has(mask, ExitClear.TABS)) TabRootPrefetch.take()?.cancel(true)
-        runExitClear(context, mask, blockTabSaves = false) { mainHandler.post { store.finishExitClear() } }
+        runExitClear(context, mask, blockTabSaves = false) { cleared ->
+            if (cleared) mainHandler.post { store.finishExitClear() }
+        }
     }
 
-    private fun runExitClear(context: Context, mask: Int, blockTabSaves: Boolean, onDone: () -> Unit) {
+    private fun runExitClear(context: Context, mask: Int, blockTabSaves: Boolean, onDone: (Boolean) -> Unit) {
         if (ExitClear.has(mask, ExitClear.TABS)) {
             if (blockTabSaves) store.deleteSavedTabs() else store.deleteSavedTabsKeepSaving()
             closedTabs.clear()
         }
         if (ExitClear.has(mask, ExitClear.HISTORY)) {
-            store.clearHistory()
             store.clearSearches()
             closedTabs.clear()
         }
@@ -740,7 +741,10 @@ class Browser(
             runCatching { TabThumbs.clear(context) }
             runCatching { PageImages.clear(context) }
         }
-        clearData(ExitClear.has(mask, ExitClear.COOKIES), ExitClear.has(mask, ExitClear.CACHE), onDone)
+        val clearRest: (Boolean) -> Unit = { historyOk ->
+            clearData(ExitClear.has(mask, ExitClear.COOKIES), ExitClear.has(mask, ExitClear.CACHE)) { onDone(historyOk) }
+        }
+        if (ExitClear.has(mask, ExitClear.HISTORY)) store.clearHistory(clearRest) else clearRest(true)
     }
 }
 

@@ -43,35 +43,58 @@ object PageActions {
         }
     }
 
-    class AppTarget(val label: String, val icon: Drawable)
+    class AppTarget(val url: String, val packageName: String, val label: String, val icon: Drawable?)
+
+    private fun webIntent(url: String): Intent? {
+        val uri = Uri.parse(url)
+        if ((!uri.scheme.equals("https", true) && !uri.scheme.equals("http", true)) || uri.host.isNullOrBlank()) return null
+        return Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+    }
 
     @Suppress("DEPRECATION")
-    fun appFor(context: Context, url: String): AppTarget? = runCatching {
-        val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+    fun appFor(context: Context, url: String, loadIcon: Boolean = true): AppTarget? = runCatching {
+        val view = webIntent(url) ?: return@runCatching null
         val pm = context.packageManager
+        // MATCH_ALL lets a manual click offer a matching handler even when the OS
+        // would normally route an unverified web link back to the default browser.
+        val flags = PackageManager.MATCH_ALL or PackageManager.MATCH_DEFAULT_ONLY or PackageManager.GET_RESOLVED_FILTER
         val all = if (Build.VERSION.SDK_INT >= 33) {
-            pm.queryIntentActivities(view, PackageManager.ResolveInfoFlags.of((PackageManager.MATCH_ALL or PackageManager.GET_RESOLVED_FILTER).toLong()))
+            pm.queryIntentActivities(view, PackageManager.ResolveInfoFlags.of(flags.toLong()))
         } else {
-            pm.queryIntentActivities(view, PackageManager.MATCH_ALL or PackageManager.GET_RESOLVED_FILTER)
+            pm.queryIntentActivities(view, flags)
         }
-        val others = all.filter { it.activityInfo.packageName != context.packageName }
-        val app = others.firstOrNull { it.filter?.authoritiesIterator()?.hasNext() == true }
-        AppLog.i("OpenInApp") {
-            "кандидатов ${all.size}, не наших ${others.size}, с адресом сайта ${others.count { it.filter?.authoritiesIterator()?.hasNext() == true }}, " +
-                "выбрано ${app?.activityInfo?.packageName ?: "ничего"}"
-        }
+        val apps = all.filter {
+            val activity = it.activityInfo
+            activity != null && activity.exported && activity.packageName != context.packageName &&
+                it.filter?.authoritiesIterator()?.hasNext() == true
+        }.distinctBy { it.activityInfo.packageName }
+        // For multiple matches, only name the system's preferred app. Otherwise
+        // leave the choice to Android instead of guessing which app to send the URL to.
+        val app = apps.singleOrNull() ?: if (apps.size > 1) {
+            val preferred = pm.resolveActivity(view, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+            apps.firstOrNull { it.activityInfo.packageName == preferred }
+        } else null
         if (app == null) return@runCatching null
-        AppTarget(app.loadLabel(pm).toString(), app.loadIcon(pm))
+        val pkg = app.activityInfo.packageName
+        AppTarget(url, pkg, app.loadLabel(pm).toString(), if (loadIcon) runCatching { app.loadIcon(pm) }.getOrNull() else null)
     }.onFailure { AppLog.w("OpenInApp", "не удалось найти приложение сайта", it) }.getOrNull()
 
-    fun openInApp(context: Context, url: String) {
-        val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
-        val none = { Notices.show("Для этого сайта нет приложения") }
-        try {
-            context.startActivity(view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER))
-        } catch (e: ActivityNotFoundException) {
-            none()
+    fun openInApp(context: Context, url: String, app: AppTarget?) {
+        val view = webIntent(url) ?: return
+        val target = app?.takeIf { it.url == url }
+        if (target != null && startLink(context, Intent(view).setPackage(target.packageName))) return
+        if (!startLink(context, view.addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER))) {
+            Notices.show("Не найдено приложение для этой ссылки")
         }
+    }
+
+    private fun startLink(context: Context, view: Intent): Boolean = try {
+        context.startActivity(view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 
     fun translate(tab: Tab, browser: Browser) {

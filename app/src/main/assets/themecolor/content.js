@@ -4,10 +4,9 @@
   window.__hripsThemeColor = true;
 
   var APP = 'hripsThemeColor';
-  var MAX_SENDS = 60;     // потолок на страницу: сайт с анимацией фона не должен грузить телефон
-  var sent = 0;
   var last = null;
   var timer = null;
+  var due = 0;
   var lastRun = 0;
   var MIN_GAP = 500;      // после первых секунд проверка (getComputedStyle, elementFromPoint) не чаще двух раз в секунду
   var born = Date.now();
@@ -83,6 +82,14 @@
     } catch (e) { return null; }
   }
 
+  function fromBottom() {
+    try {
+      var x = Math.floor(window.innerWidth / 2);
+      var y = Math.max(0, window.innerHeight - 12);
+      return opaqueBg(document.elementFromPoint(x, y));
+    } catch (e) { return null; }
+  }
+
   function fromBackground() {
     var els = [document.body, document.documentElement];
     for (var i = 0; i < els.length; i++) {
@@ -107,31 +114,39 @@
 
   function send() {
     timer = null;
-    if (sent >= MAX_SENDS) return;
     if (document.hidden) return;                 // вкладка в фоне: при возврате пришлём заново (visibilitychange)
     lastRun = Date.now();
-    var c = fromTop() || fromBackground() || fromMeta();
+    var base = fromBackground() || fromMeta();
+    var c = fromTop() || base;
     // Пока документ грузится, фона ещё может не быть: холст по умолчанию угадываем только после разбора страницы.
     if (!c && document.readyState !== 'loading') c = canvasDefault();
     if (!c) return;
     var value = hex(c);
-    if (value === last) return;
-    last = value;
-    sent++;
-    try { browser.runtime.sendNativeMessage(APP, { url: location.href, color: value }); } catch (e) {}
+    var bottom = hex(fromBottom() || base || c);
+    var signature = location.href + '|' + value + '|' + bottom;
+    if (signature === last) return;
+    last = signature;
+    try { browser.runtime.sendNativeMessage(APP, { url: location.href, color: value, bottom: bottom }).catch(function () {}); } catch (e) {}
   }
 
-  function schedule(ms) {
-    if (timer || sent >= MAX_SENDS) return;      // уже запланировано: первый таймер не сдвигаем, иначе частые события откладывали бы проверку бесконечно
-    var gap = Date.now() - born < 5000 ? 0 : Math.max(0, MIN_GAP - (Date.now() - lastRun));
-    timer = setTimeout(send, Math.max(ms, gap));
+  function schedule(ms, urgent) {
+    var now = Date.now();
+    var minimum = urgent ? 65 : (now - born < 5000 ? 65 : MIN_GAP);
+    var wait = Math.max(ms, minimum - (now - lastRun));
+    // An urgent event can move an existing timer forward, but never postpone it.
+    if (timer && (!urgent || now + wait >= due)) return;
+    if (timer) clearTimeout(timer);
+    due = now + wait;
+    timer = setTimeout(send, wait);
   }
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) { last = null; schedule(50); } });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { last = null; schedule(0, true); } });
 
   // Страница прогружается: смотрим на нескольких этапах, затем следим за изменениями.
-  schedule(60);
-  document.addEventListener('DOMContentLoaded', function () { schedule(30); });
-  window.addEventListener('load', function () { schedule(30); setTimeout(send, 1500); setTimeout(send, 4000); });
+  schedule(0);
+  document.addEventListener('DOMContentLoaded', function () { schedule(0); });
+  window.addEventListener('pageshow', function () { last = null; schedule(0, true); });
+  window.addEventListener('popstate', function () { schedule(0, true); });
+  window.addEventListener('load', function () { schedule(0, true); setTimeout(function () { schedule(0); }, 1500); });
 
   // Прокрутка и поворот экрана: у верхнего края оказывается другой блок страницы.
   window.addEventListener('scroll', function () { schedule(180); }, { passive: true });
@@ -139,18 +154,23 @@
 
   // Смена светлой/тёмной темы (например, на YouTube) и правка meta или классов на html/body.
   try {
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { schedule(50); });
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { schedule(0, true); });
   } catch (e) {}
   try {
-    new MutationObserver(function () { schedule(150); }).observe(document.documentElement, {
+    new MutationObserver(function (changes) { schedule(0, changes.some(function (m) { return m.type === 'attributes'; })); }).observe(document.documentElement, {
       childList: true, subtree: false, attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'theme'],
     });
   } catch (e) {}
   var watchHead = function () {
     if (!document.head) return false;
     try {
-      new MutationObserver(function () { schedule(100); }).observe(document.head, {
-        childList: true, subtree: false, attributes: true, attributeFilter: ['content', 'media', 'name'],
+      new MutationObserver(function (changes) {
+        var relevant = changes.some(function (m) {
+          return m.type === 'attributes' ? m.target.nodeName === 'META' : m.target === document.head;
+        });
+        if (relevant) schedule(0, true);
+      }).observe(document.head, {
+        childList: true, subtree: true, attributes: true, attributeFilter: ['content', 'media', 'name'],
       });
     } catch (e) {}
     return true;
@@ -158,7 +178,7 @@
   if (!watchHead()) document.addEventListener('DOMContentLoaded', watchHead);
   document.addEventListener('DOMContentLoaded', function () {
     try {
-      new MutationObserver(function () { schedule(200); }).observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] });
+      new MutationObserver(function () { schedule(0, true); }).observe(document.body, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'theme'] });
     } catch (e) {}
   });
 })();
