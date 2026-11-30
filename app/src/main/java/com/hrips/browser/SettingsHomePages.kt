@@ -135,10 +135,6 @@ internal fun HomePage(app: HripsApp, onBack: () -> Unit) {
                 },
             )
         }
-        if (!isWideWindow()) {
-            SectionTitle("Нижняя панель")
-            BottomPanelAppearance(app.store)
-        }
         SectionTitle("Иконка приложения")
         AppIconPicker()
 

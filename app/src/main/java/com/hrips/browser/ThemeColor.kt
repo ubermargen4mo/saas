@@ -11,7 +11,7 @@ object ThemeColor {
     private const val NATIVE_APP = "hripsThemeColor"
     private const val EXTENSION_ID = "themecolor@hrips.app"
 
-    private class Binding(val onColor: (String, Color?, Color?) -> Unit)
+    private class Binding(val tabId: String, val onColor: (Color?) -> Unit)
 
     private val sessions = java.util.WeakHashMap<GeckoSession, Binding>()
     private var extension: WebExtension? = null
@@ -39,8 +39,8 @@ object ThemeColor {
         sessions.entries.toList().forEach { (s, b) -> attach(s, b, ext) }
     }
 
-    fun register(session: GeckoSession, onColor: (String, Color?, Color?) -> Unit) {
-        val binding = Binding(onColor)
+    fun register(session: GeckoSession, tabId: String, onColor: (Color?) -> Unit) {
+        val binding = Binding(tabId, onColor)
         sessions[session] = binding
         extension?.let { attach(session, binding, it) }
     }
@@ -49,23 +49,17 @@ object ThemeColor {
         sessions.remove(session)
     }
 
-    private fun parseColor(hex: String): Color? = if (hex.length == 7 && hex[0] == '#') {
-        runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrNull()
-    } else null
-
     private fun attach(session: GeckoSession, binding: Binding, ext: WebExtension) {
         runCatching {
             session.webExtensionController.setMessageDelegate(
                 ext,
                 object : WebExtension.MessageDelegate {
                     override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any>? {
-                        val payload = message as? JSONObject ?: return null
-                        val page = payload.optString("url")
-                        val top = parseColor(payload.optString("color"))
-                        val bottom = parseColor(payload.optString("bottom")) ?: top
-                        MainThread.handler.post {
-                            if (sessions[session] === binding) binding.onColor(page, top, bottom)
-                        }
+                        val hex = (message as? JSONObject)?.optString("color").orEmpty()
+                        val color = if (hex.length == 7 && hex[0] == '#') {
+                            runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrNull()
+                        } else null
+                        MainThread.handler.post { binding.onColor(color) }
                         return null
                     }
                 },
