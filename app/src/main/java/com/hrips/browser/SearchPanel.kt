@@ -362,11 +362,9 @@ fun EnginePicker(current: SearchEngine, onPick: (SearchEngine) -> Unit) {
                 Icon(HripsIcons.ChevronDown, "Поисковая система", Modifier.size(20.dp).rotate(rotation))
             }
         }
-        DropdownMenu(
+        HripsDropdown(
             expanded = open,
             onDismissRequest = { open = false },
-            shape = HripsShapes.L,
-            containerColor = cs.surfaceContainer,
         ) {
             Text(
                 "Искать через (только сейчас)",

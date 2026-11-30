@@ -35,21 +35,39 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-internal val StatusOk = Color(0xFF5DBB7B)
-internal val StatusWarn = Color(0xFFF2C94C)
-internal val StatusBad = Color(0xFFEF6B5F)
-private val StatusInk = Color(0xFF14231A)
+internal enum class StatusKind { OK, WARNING, ERROR }
+internal data class StatusColors(val foreground: Color, val container: Color)
+
+internal fun statusColors(kind: StatusKind, dark: Boolean): StatusColors = when (kind) {
+    StatusKind.OK -> if (dark) StatusColors(Color(0xFF9AD5AC), Color(0xFF203D2A))
+        else StatusColors(Color(0xFF245F37), Color(0xFFD9F1DF))
+    StatusKind.WARNING -> if (dark) StatusColors(Color(0xFFFFD383), Color(0xFF463416))
+        else StatusColors(Color(0xFF714B09), Color(0xFFFFEBCB))
+    StatusKind.ERROR -> if (dark) StatusColors(Color(0xFFFFB4AB), Color(0xFF552923))
+        else StatusColors(Color(0xFF8A332C), Color(0xFFFFDAD4))
+}
+
+@Composable
+internal fun statusColors(kind: StatusKind) = statusColors(kind, isAppDark())
+
+@Composable
+internal fun StatusBadge(ok: Boolean, size: Dp = 28.dp) {
+    val colors = statusColors(if (ok) StatusKind.OK else StatusKind.WARNING)
+    Box(Modifier.size(size).clip(CircleShape).background(colors.container), contentAlignment = Alignment.Center) {
+        Icon(if (ok) HripsIcons.Check else HripsIcons.Alert, null, Modifier.size(size * 0.56f), tint = colors.foreground)
+    }
+}
 
 @Composable
 internal fun StatusRing(
     filled: Int,
     total: Int,
-    center: Color,
+    status: StatusKind,
     icon: ImageVector,
     modifier: Modifier = Modifier,
-    arc: Color = center,
     size: Dp = 112.dp,
 ) {
+    val colors = statusColors(status)
     val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(size)) {
@@ -60,7 +78,7 @@ internal fun StatusRing(
             val gap = if (n == 1) 0f else 16f
             for (i in 0 until n) {
                 drawArc(
-                    color = if (i < filled) arc else dim,
+                    color = if (i < filled) colors.foreground else dim,
                     startAngle = -90f + i * seg + gap / 2f,
                     sweepAngle = seg - gap,
                     useCenter = false,
@@ -70,8 +88,8 @@ internal fun StatusRing(
                 )
             }
         }
-        Box(Modifier.size(size * 0.68f).clip(CircleShape).background(center), contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(size * 0.34f), tint = StatusInk)
+        Box(Modifier.size(size * 0.68f).clip(CircleShape).background(colors.container), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(size * 0.34f), tint = colors.foreground)
         }
     }
 }
@@ -95,9 +113,7 @@ internal fun StatusRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Box(Modifier.size(28.dp).clip(CircleShape).background(if (ok) StatusOk else StatusWarn), contentAlignment = Alignment.Center) {
-            Icon(if (ok) HripsIcons.Check else HripsIcons.Alert, null, Modifier.size(16.dp), tint = StatusInk)
-        }
+        StatusBadge(ok)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = cs.onSurface)
             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
@@ -120,7 +136,7 @@ internal fun UpdateButton(app: HripsApp, modifier: Modifier = Modifier) {
         }
         note?.let { (text, ok) ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(if (ok) HripsIcons.Check else HripsIcons.Alert, null, Modifier.size(18.dp), tint = if (ok) StatusOk else StatusWarn)
+                Icon(if (ok) HripsIcons.Check else HripsIcons.Alert, null, Modifier.size(18.dp), tint = statusColors(if (ok) StatusKind.OK else StatusKind.WARNING).foreground)
                 Text(text, style = MaterialTheme.typography.bodyMedium, color = cs.onSurface, textAlign = TextAlign.Center)
             }
             Spacer(Modifier.height(12.dp))

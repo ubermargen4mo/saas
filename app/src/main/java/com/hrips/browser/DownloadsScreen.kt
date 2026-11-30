@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -266,7 +265,7 @@ private fun DownloadRow(d: DownloadItem, shape: Shape, downloads: Downloads) {
                 }
                 DlStatus.DONE -> Box {
                     IconButton(onClick = { menu = true }) { Icon(HripsIcons.MoreVert, "Ещё") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    HripsDropdown(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(
                             text = { Text("Открыть") },
                             leadingIcon = { Icon(HripsIcons.Open, null) },

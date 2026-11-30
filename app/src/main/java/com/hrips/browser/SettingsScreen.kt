@@ -330,9 +330,7 @@ private fun DefaultBrowserRow() {
     val openSettings = { launch(DefaultBrowser.settingsIntent()) }
     val makeDefault = { launch(DefaultBrowser.requestIntent(context)) }
     val check: (@Composable () -> Unit)? = if (isDefault) ({
-        Box(Modifier.size(36.dp).clip(CircleShape).background(StatusOk.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
-            Icon(HripsIcons.Check, null, Modifier.size(20.dp), tint = StatusOk)
-        }
+        StatusBadge(ok = true, size = 36.dp)
     }) else null
     HeroBanner(
         title = "Браузер по умолчанию",

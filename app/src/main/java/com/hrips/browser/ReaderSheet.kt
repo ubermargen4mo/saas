@@ -20,11 +20,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
@@ -76,11 +74,9 @@ internal fun ReaderSheet(
     val prefs = tab.readerPrefs
     val saved = store.isBookmarked(tab.url)
 
-    ModalBottomSheet(
+    HripsSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow,
-        shape = HripsShapes.XL,
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -182,7 +178,7 @@ private fun FontChip(font: String, onPick: (String) -> Unit) {
                 Icon(HripsIcons.ChevronDown, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
             }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = HripsShapes.ML) {
+        HripsDropdown(expanded = open, onDismissRequest = { open = false }) {
             fonts.forEach { (id, label) ->
                 DropdownMenuItem(
                     text = { Text(label) },

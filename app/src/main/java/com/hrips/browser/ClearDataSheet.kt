@@ -15,7 +15,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
@@ -63,11 +62,9 @@ internal fun ClearDataSheet(browser: Browser, onDismiss: () -> Unit) {
         "Превью вкладок и картинки страниц: ${formatBytes(cacheBytes)} (${ruPlural(cacheFiles, "файл", "файла", "файлов")}), " +
             "плюс кэш страниц движка, его размер не определяется"
 
-    ModalBottomSheet(
+    HripsSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
-        containerColor = cs.surfaceContainerLow,
-        shape = HripsShapes.XL,
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp)) {
             Text("Очистить данные", Modifier.padding(horizontal = 10.dp), style = MaterialTheme.typography.titleLarge)

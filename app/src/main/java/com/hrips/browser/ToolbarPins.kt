@@ -1,7 +1,6 @@
 package com.hrips.browser
 
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -20,7 +19,7 @@ internal enum class ToolbarPin(val id: String, val title: String, val icon: () -
 
 @Composable
 internal fun ToolbarPinMenu(expanded: Boolean, onDismiss: () -> Unit, pinned: List<String>, onToggle: (ToolbarPin) -> Unit) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = HripsShapes.ML) {
+    HripsDropdown(expanded = expanded, onDismissRequest = onDismiss) {
         ToolbarPin.entries.forEach { pin ->
             DropdownMenuItem(
                 text = { Text(pin.title, style = MaterialTheme.typography.bodyLarge) },

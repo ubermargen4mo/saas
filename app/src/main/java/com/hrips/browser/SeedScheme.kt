@@ -29,7 +29,8 @@ internal fun seedScheme(seed: Color, dark: Boolean): ColorScheme {
     fun t(l: Float) = tone(thue, sTer, l)
     fun n(l: Float) = tone(hue, sNeu, l)
     fun nv(l: Float) = tone(hue, sNeuV, l)
-    fun on(bg: Color) = if (bg.luminance() > 0.40f) Color(0xFF121212) else Color.White
+    // At this luminance, white and black have equal WCAG contrast (about 4.58:1).
+    fun on(bg: Color) = if (bg.luminance() >= 0.1791288f) Color.Black else Color.White
 
     return if (dark) {
         val primary = tone(hue, sat, (0.62f + lum * 0.18f).coerceIn(0.66f, 0.80f))

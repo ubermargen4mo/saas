@@ -24,10 +24,8 @@ private fun hostOf(url: String) = plainHost(url) ?: url
 fun ClosedTabsSheet(browser: Browser, onDismiss: () -> Unit, onRestored: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val list = browser.closedTabs.toList()
-    ModalBottomSheet(
+    HripsSheet(
         onDismissRequest = onDismiss,
-        containerColor = cs.surfaceContainerLow,
-        shape = HripsShapes.XL,
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
