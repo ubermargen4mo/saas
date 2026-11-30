@@ -1,0 +1,58 @@
+name: Merge checked dependency updates
+
+on:
+  schedule:
+    - cron: '39 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hrips-dependency-automerge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      # No checkout of PR code and no evaluation of PR text in this privileged job.
+      - name: Queue checked Dependabot Gradle pull requests
+        env:
+          GH_TOKEN: ${{ secrets.UPDATE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo '::warning::Set UPDATE_TOKEN to enable dependency auto-merge.'
+            exit 0
+          fi
+          # Auto-merge is safe only when GitHub itself requires CI on an up-to-date branch.
+          gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" | jq -e '
+            any(.[]; .type == "required_status_checks" and
+                .parameters.strict_required_status_checks_policy == true and
+                any(.parameters.required_status_checks[]; .context == "check" and .integration_id == 15368))
+          ' > /dev/null || { echo '::error::Activate the strict main ruleset requiring check from GitHub Actions.'; exit 1; }
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" > "$RUNNER_TEMP/pulls.json"
+          while IFS=$'\t' read -r pr sha; do
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$pr/files?per_page=100" \
+                        --jq '.[] | [.filename, .status] | @tsv')
+            # Do not grant automatic merge to PRs modifying executable workflows, scripts or code.
+            if [ -z "$files" ] || grep -qvxE $'(app/)?build\\.gradle\\.kts\tmodified' <<< "$files"; then
+              echo "PR #$pr changes files outside the Gradle allowlist"
+              continue
+            fi
+            # Trust only this repo's actual CI workflow and the exact current PR head.
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$sha&per_page=1")
+            if ! jq -e '.workflow_runs[0].conclusion == "success"' <<< "$runs" >/dev/null; then
+              echo "PR #$pr is waiting for successful CI"
+              continue
+            fi
+            if gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --squash --auto --match-head-commit "$sha"; then
+              break
+            fi
+          done < <(jq -sr --arg repo "$GITHUB_REPOSITORY" '
+            add[] | select(.draft == false and .user.login == "dependabot[bot]" and .user.type == "Bot" and
+                           .head.repo.full_name == $repo and (.head.ref | startswith("dependabot/gradle/"))) |
+            [.number, .head.sha] | @tsv' "$RUNNER_TEMP/pulls.json")

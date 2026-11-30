@@ -1,37 +1,69 @@
 name: Build APK
 
-# Сборка запускается только вручную: Actions → Build APK → Run workflow.
+# Публикация после успешного CI на main; доступна и ручная сборка.
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       publish:
         description: Опубликовать релиз (если выключить, APK будет только во вложениях запуска)
         type: boolean
-        default: true
+        default: false
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: hrips-apk-release
+  cancel-in-progress: false
 
 jobs:
   build:
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' && (!inputs.publish || github.ref == 'refs/heads/main'))
+    permissions:
+      actions: read
+      contents: write
+    env:
+      PUBLISH: ${{ github.event_name == 'workflow_run' || inputs.publish == true }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
 
-      - uses: actions/setup-java@v4
+      - name: Verify changelist before publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$PUBLISH" = true ]; then
+            [ "$(git rev-parse HEAD)" = "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" ]
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$(git rev-parse HEAD)&status=success" --jq '.total_count' | grep -Eq '^[1-9][0-9]*$'
+          fi
+
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: 9.6.0
 
-      - name: Android SDK platform 37.2
+      - name: Android SDK platform
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses > /dev/null || true
-          "$SDKM" "platforms;android-37.2" "build-tools;36.0.0" || true
+          PLATFORM=$(python3 scripts/geckoview_update.py --print-platform)
+          "$SDKM" "platforms;$PLATFORM" "build-tools;36.0.0"
 
       - name: Fetch uBlock Origin
         env:
@@ -44,6 +76,7 @@ jobs:
           find app/src/main/assets/ublock/_locales -mindepth 1 -maxdepth 1 ! -name en ! -name ru -exec rm -rf {} +
 
       - name: Restore signing key
+        if: env.PUBLISH == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
@@ -51,28 +84,45 @@ jobs:
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/hrips.jks"
             echo "KEYSTORE_FILE=$RUNNER_TEMP/hrips.jks" >> "$GITHUB_ENV"
           else
-            echo "Секрет KEYSTORE_BASE64 не задан: сборка будет подписана временным ключом"
+            echo '::error::Cannot publish without KEYSTORE_BASE64.'
+            exit 1
           fi
 
       - name: Build release APK
+        if: env.PUBLISH == 'true'
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleRelease --stacktrace
 
-      - uses: actions/upload-artifact@v4
+      - name: Build test APK with debug signing
+        if: env.PUBLISH != 'true'
+        run: gradle assembleRelease --stacktrace
+
+      - uses: actions/upload-artifact@v7
         with:
           name: hrips-apk
           path: app/build/outputs/apk/release/*.apk
 
       - name: Publish release
-        if: inputs.publish && github.ref == 'refs/heads/main'
+        if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          # Certificate (public fingerprint) of the published build-208 APK.
+          RELEASE_CERT_SHA256: 084e24e3b29ad8d594c4c702b63a95351fa6e2b8cc8a57c2cf11dcfd81b62e98
         run: |
+          set -euo pipefail
+          SHA=$(git rev-parse HEAD)
+          [ "$SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" ]
           N=${{ github.run_number }}
           VER="1.$((N / 100)).$((N % 100))"
           cp "$(ls app/build/outputs/apk/release/*.apk | head -1)" "hrips-$VER.apk"
+          ACTUAL_CERT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "hrips-$VER.apk" | awk '/^Signer #1 certificate SHA-256 digest: /{print $NF}')
+          EXPECTED_CERT=$(printf '%s' "$RELEASE_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          if ! [[ "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ ]] || [ "$ACTUAL_CERT" != "$EXPECTED_CERT" ]; then
+            echo '::error::The APK signer does not match the published Hrips release certificate.'
+            exit 1
+          fi
           awk '/^## /{n++} n==1' CHANGES.md > notes.md || echo "Сборка $VER" > notes.md
-          gh release create "build-${{ github.run_number }}" "hrips-$VER.apk" --title "hrips $VER" --notes-file notes.md --latest
+          gh release create "build-${{ github.run_number }}" "hrips-$VER.apk" --target "$SHA" --title "hrips $VER" --notes-file notes.md --latest

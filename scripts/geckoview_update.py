@@ -6,10 +6,10 @@
   2. Читает maven-metadata.xml с maven.mozilla.org и выбирает самую свежую стабильную сборку
      (формат MAJOR.MINOR.BUILDID, сравнивается по числам, а не строкой).
   3. Если она новее, скачивает AAR, читает minCompileSdk / minCompileMinorSdk и при необходимости
-     поднимает compileSdk в build.gradle.kts и платформу SDK в .github/workflows/*.yml.
+     поднимает compileSdk в build.gradle.kts. CI читает платформу оттуда же.
   4. Пишет в GITHUB_OUTPUT: updated, old, new, compile_sdk.
 
-Без сети и без сторонних пакетов, только стандартная библиотека Python 3.
+Без сторонних пакетов, только стандартная библиотека Python 3.
 Запуск локально: python3 scripts/geckoview_update.py [--dry-run] [--metadata FILE]
 """
 from __future__ import annotations
@@ -26,7 +26,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GRADLE = ROOT / "app" / "build.gradle.kts"
-WORKFLOWS = ROOT / ".github" / "workflows"
 MAVEN = "https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview"
 
 VERSION_RE = re.compile(r'val geckoVersion = "([^"]+)"')
@@ -83,16 +82,6 @@ def platform_name(sdk: tuple[int, int]) -> str:
     return f"android-{sdk[0]}.{sdk[1]}" if sdk[1] else f"android-{sdk[0]}"
 
 
-def bump_workflows(sdk: tuple[int, int], dry: bool) -> None:
-    name = platform_name(sdk)
-    for wf in sorted(WORKFLOWS.glob("*.yml")):
-        text = wf.read_text(encoding="utf-8")
-        new = re.sub(r'"platforms;android-[0-9.]+"', f'"platforms;{name}"', text)
-        new = re.sub(r"Android SDK platform [0-9.]+", f"Android SDK platform {name.removeprefix('android-')}", new)
-        if new != text and not dry:
-            wf.write_text(new, encoding="utf-8")
-
-
 def output(**values: str) -> None:
     path = os.environ.get("GITHUB_OUTPUT")
     lines = "".join(f"{k}={v}\n" for k, v in values.items())
@@ -106,9 +95,13 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="ничего не менять, только показать")
     ap.add_argument("--metadata", help="локальный maven-metadata.xml вместо сети (для проверки)")
+    ap.add_argument("--print-platform", action="store_true", help="платформа SDK из Gradle, без сети")
     args = ap.parse_args()
 
     gradle = GRADLE.read_text(encoding="utf-8")
+    if args.print_platform:
+        print(platform_name(bump_compile_sdk(gradle, (0, 0))[1]))
+        return 0
     m = VERSION_RE.search(gradle)
     if not m:
         raise SystemExit("geckoVersion в build.gradle.kts не найден")
@@ -128,7 +121,6 @@ def main() -> int:
     gradle, sdk = bump_compile_sdk(gradle, need)
     if not args.dry_run:
         GRADLE.write_text(gradle, encoding="utf-8")
-    bump_workflows(sdk, args.dry_run)
     output(updated="true", old=current, new=latest, compile_sdk=platform_name(sdk))
     return 0
 

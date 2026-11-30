@@ -3,7 +3,7 @@ name: GeckoView update
 # Каждый день проверяет новую стабильную GeckoView (как у Firefox). Если она вышла:
 # обновляет geckoVersion (и compileSdk, если новой версии нужен SDK новее), собирает,
 # гоняет тесты и lint и открывает/обновляет один PR в ветке geckoview-update.
-# Если сборка упала, PR создаётся черновиком с хвостом лога — видно, что сломалось в API.
+# Красный PR остаётся черновиком; зелёный ставится на авто-слияние после CI.
 on:
   schedule:
     - cron: "17 5 * * *"
@@ -19,22 +19,25 @@ concurrency:
 
 jobs:
   update:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Check for a new GeckoView
         id: gv
         run: python3 scripts/geckoview_update.py
 
       - if: steps.gv.outputs.updated == 'true'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
 
       - if: steps.gv.outputs.updated == 'true'
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: 9.6.0
 
@@ -62,7 +65,7 @@ jobs:
             echo "GeckoView **${{ steps.gv.outputs.old }}** → **${{ steps.gv.outputs.new }}**, compileSdk: \`${{ steps.gv.outputs.compile_sdk }}\`."
             echo
             if [ "${{ steps.build.outcome }}" = "success" ]; then
-              echo "✅ Сборка, unit-тесты и lint прошли. Перед слиянием проверьте на устройстве: вкладки, видео, расширения, вход по паролю."
+              echo "✅ Сборка, unit-тесты и lint прошли. Это не прогон на Android-устройстве."
             else
               echo "❌ Сборка или тесты упали — скорее всего, в GeckoView изменился API. Хвост лога:"
               echo
@@ -76,14 +79,37 @@ jobs:
           rm -f build.log
 
       - if: steps.gv.outputs.updated == 'true'
-        uses: peter-evans/create-pull-request@v7
+        id: pr
+        uses: peter-evans/create-pull-request@v8
         with:
+          token: ${{ secrets.UPDATE_TOKEN || github.token }}
           branch: geckoview-update
           delete-branch: true
           commit-message: "GeckoView ${{ steps.gv.outputs.new }}"
           title: "GeckoView ${{ steps.gv.outputs.new }}"
           body-path: pr-body.md
-          add-paths: |
-            app/build.gradle.kts
-            .github/workflows/*.yml
+          add-paths: app/build.gradle.kts
           draft: ${{ steps.build.outcome != 'success' }}
+
+      - if: steps.gv.outputs.updated == 'true' && steps.build.outcome == 'success' && steps.pr.outputs.pull-request-number != ''
+        name: Queue verified GeckoView update
+        env:
+          GH_TOKEN: ${{ secrets.UPDATE_TOKEN }}
+          PR: ${{ steps.pr.outputs.pull-request-number }}
+          HEAD_SHA: ${{ steps.pr.outputs.pull-request-head-sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo '::warning::Set UPDATE_TOKEN to enable automatic merging and downstream CI.'
+            exit 0
+          fi
+          # Auto-merge is safe only when GitHub itself requires CI on an up-to-date branch.
+          gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" | jq -e '
+            any(.[]; .type == "required_status_checks" and
+                .parameters.strict_required_status_checks_policy == true and
+                any(.parameters.required_status_checks[]; .context == "check" and .integration_id == 15368))
+          ' > /dev/null || { echo '::error::Activate the strict main ruleset requiring check from GitHub Actions.'; exit 1; }
+          if [ "$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true ]; then
+            gh pr ready "$PR" --repo "$GITHUB_REPOSITORY"
+          fi
+          gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --match-head-commit "$HEAD_SHA" --squash --auto

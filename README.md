@@ -1,19 +1,24 @@
 # Hrips
 Браузер на GeckoView + Jetpack Compose (Material 3 Expressive).
 
-Сборка запускается вручную: GitHub -> Actions -> Build APK -> Run workflow. APK лежит в Artifacts (`hrips-apk`), а при включённой галочке «Опубликовать релиз» ещё и в Releases.
 Локально: Android Studio (нужны SDK Platform 37.2, JDK 17, Gradle 9.6+).
 
-## CI и обновления
-- `ci.yml`: на каждый push в main и PR — debug-сборка, unit-тесты, lint (отчёты во вложениях запуска).
-- `geckoview-update.yml`: каждый день сверяет `geckoVersion` со свежей стабильной GeckoView на maven.mozilla.org.
-  Если вышла новая, `scripts/geckoview_update.py` поднимает версию (и compileSdk, если AAR его требует),
-  workflow собирает и тестирует проект и открывает/обновляет PR из ветки `geckoview-update`. Сборка упала — PR черновиком с логом.
-  Нужно разрешить Actions создавать PR: Settings → Actions → General → «Allow GitHub Actions to create and approve pull requests».
-- `dependabot.yml`: остальные библиотеки и actions раз в неделю (GeckoView исключён, его ведёт workflow выше).
+## Автообновления и релизы
+
+- `geckoview-update.yml` ежедневно проверяет стабильную GeckoView. При обновлении меняет версию и при необходимости `compileSdk`, гоняет сборку, тесты и Lint, затем создаёт или обновляет один PR. Зелёный PR ставится в авто-слияние, красный остаётся черновиком. CI и сборка APK читают SDK из Gradle, поэтому обновлению движка не нужно редактировать workflows.
+- `dependency-automerge.yml` раз в три часа проверяет также **уже открытые** PR Dependabot. Обрабатывает только PR самого бота из этого репозитория, меняющие `build.gradle.kts` или `app/build.gradle.kts`, и только при зелёном CI на текущем коммите PR. PR с правками самих GitHub Actions не сливаются автоматически.
+- `.github/workflows/build.yml` после успешного CI на последнем пуше в `main` собирает APK с постоянным ключом, сверяет сертификат и публикует в Releases. Прогон на реальном Android не входит в этот CI. Ручная сборка без публикации по-прежнему доступна: Actions → Build APK → Run workflow, снять «Опубликовать релиз».
+
+### Разовая настройка репозитория
+
+1. Settings → General → Pull Requests: включить **Allow auto-merge** и **Allow squash merging**.
+2. Settings → Rules → Rulesets: создать активный branch ruleset для `main` (ветка по умолчанию). Включить Require a pull request before merging без обязательного approval и Require status checks to pass с проверкой `check` от GitHub Actions и опцией Require branches to be up to date before merging. Не давать токену автоматики обходить правила. Без этого ruleset автослияние остановится.
+3. Settings → Secrets and variables → Actions: добавить `UPDATE_TOKEN` как **fine-grained PAT для этого одного репозитория**, с `Contents: Read and write`, `Pull requests: Read and write`, `Actions: Read`. Использовать отдельную учётку автоматики, если есть. Следить за сроком токена или заменить его выпуском короткоживущего токена GitHub App. Стандартный `GITHUB_TOKEN` не подходит для цепочки обновление → CI → выпуск: события от него не запускают обычный CI.
+4. Для публикации нужны существующий ключ и секреты `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Публичный SHA-256 сертификата уже закреплён в workflow и сверён с опубликованным `build-208`. Без совпадения публикация остановится. Если секреты для этого ключа уже есть, заново их добавлять не нужно.
+5. Загрузить изменения в `main`; чтобы не ждать расписания, запустить **GeckoView update** и **Merge checked dependency updates** в Actions. Не сливать накопившиеся PR пачкой: зелёные подходящие попадут в автоматическую обработку. Конфликтные и красные потребуют исправления. Устаревший GeckoView PR с версией, уже включённой в `main`, можно закрыть после сверки.
 
 ## Версии
-- Движок: `geckoVersion` в `app/build.gradle.kts` (стабильные 159.0.*; список на maven.mozilla.org).
+- Движок: `geckoVersion` в `app/build.gradle.kts` (стабильные версии; список на maven.mozilla.org).
 - GeckoView 159 требует compileSdk 37.2 (157 — 37.1) и Kotlin 2.4.x, поэтому AGP 9.4.1 + Gradle 9.6.0.
 - Android 12+ (minSdk 31), проверяется на Android 12 и 16.
 

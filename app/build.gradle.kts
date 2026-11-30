@@ -67,7 +67,6 @@ android {
             "/META-INF/{AL2.0,LGPL2.1}",
             "/DebugProbesKt.bin",
             "/kotlin-tooling-metadata.json",
-            "/DebugProbesKt.bin",
         )
     }
 }
@@ -84,7 +83,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.browser:browser:1.10.0")
     implementation("com.google.zxing:core:3.5.4")
-    // Веб-push без Google: дистрибьютор UnifiedPush (ntfy, Sunup и др.), расшифровка RFC 8291 внутри библиотеки.
+    // Веб-push без Google: дистрибьютор UnifiedPush (ntfy, Sunup, NextPush), расшифровка RFC 8291 внутри библиотеки.
     implementation("org.unifiedpush.android:connector:3.3.6")
     // Встроенный дистрибьютор FCM: push через сервисы Google Play без Firebase-проекта и без сторонних приложений.
     implementation("org.unifiedpush.android:embedded-fcm-distributor:3.1.0")
