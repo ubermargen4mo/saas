@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val geckoVersion = "161.0.20261118180411"
+val geckoVersion = "161.0.20261130185826"
 
 // Номер сборки GitHub Actions: 196 -> 1.1.96, 213 -> 1.2.13, 375 -> 1.3.75
 val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
