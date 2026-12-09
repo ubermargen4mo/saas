@@ -98,10 +98,10 @@ dependencies {
 
     // Скриншоты интерфейса на JVM (Robolectric + Roborazzi), без устройства: ./gradlew testDebugUnitTest -Pscreenshots
     testImplementation("org.robolectric:robolectric:4.18.1")
-    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.79.0")
-    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.79.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.81.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.81.0")
     testImplementation("androidx.compose.ui:ui-test-junit4")
-    testImplementation("io.mockk:mockk:1.14.12")
+    testImplementation("io.mockk:mockk:1.14.13")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
