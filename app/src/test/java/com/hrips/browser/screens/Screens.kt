@@ -1,4 +1,9 @@
 package com.hrips.browser.screens
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 
 import com.hrips.browser.ContextInfo
 import com.hrips.browser.PendingDownload
@@ -24,7 +29,12 @@ abstract class Screens(device: String, private val wide: Boolean) : Tour(device)
         if (page != null) click(page)
     }
 
-    @Test fun s01_onboarding() { start(firstRun = true); shot("01_onboarding") }
+    @Test fun s01_onboarding() {
+        start(firstRun = true)
+        compose.onNodeWithText("Разрешить").assertIsDisplayed()
+        compose.onNodeWithText("Не сейчас").assertIsDisplayed()
+        shot("01_onboarding")
+    }
 
     @Test fun s02_start() { start(); shot("02_start") }
 
@@ -109,6 +119,19 @@ abstract class Screens(device: String, private val wide: Boolean) : Tour(device)
         shot("18_context_image")
     }
 
+    @Test fun s18b_context_linked_image() {
+        start { b ->
+            pageTab("https://yandex.ru/images/search?text=sakura", "Сакура — Яндекс Картинки")
+            b.contextMenu = ContextInfo(
+                "https://yandex.ru/images/search?img_url=https%3A%2F%2Fphoto.example%2Fsakura.jpg", "https://avatars.mds.yandex.net/i?id=1",
+                ContextElement.TYPE_IMAGE, null, "Сакура у горы", "https://yandex.ru/images/",
+            )
+        }
+        shot("18b_context_linked_image")
+        click("Ссылка")
+        shot("18c_context_linked_image_link")
+    }
+
     @Test fun s19_download_prompt() {
         start { b ->
             pageTab("https://example.com/files", "Файлы")
@@ -169,6 +192,37 @@ abstract class Screens(device: String, private val wide: Boolean) : Tour(device)
         shot("40_page_dark")
     }
 
+    @Test fun externalLinkRevealsPageOverSwitcher() {
+        start()
+        openTabs()
+        check(has("Поиск по вкладкам", desc = true))
+        val url = "https://example.org/arrived"
+        compose.runOnIdle { browser.openIncoming(url, fromApp = true) }
+        settle()
+        check(!has("Поиск по вкладкам", desc = true))
+        check(browser.current.url == url && browser.current.fromApp)
+        check(browser.requestedDestination == null)
+        // Обычный повторный вызов переключателя не закрывается прошлым событием.
+        openTabs()
+        check(has("Поиск по вкладкам", desc = true))
+        compose.runOnIdle { browser.requestedDestination = com.hrips.browser.BrowserDestination.DOWNLOADS }
+        settle()
+        check(!has("Поиск по вкладкам", desc = true) && has("Загрузки"))
+        check(browser.requestedDestination == null)
+    }
+
+    @Test fun tapCaptionSelectsTab() {
+        start { b ->
+            b.store.updateTabsView(1)
+            pageTab("https://example.org/title", "Выбрать по подписи")
+            pageTab("https://example.org/other", "Другая страница")
+        }
+        openTabs()
+        click("Выбрать по подписи")
+        check(!has("Поиск по вкладкам", desc = true))
+        check(browser.current.url == "https://example.org/title")
+    }
+
     @Test fun s12_history() { start(); menu(); click("История"); shot("12_history") }
 
     @Test fun s13_bookmarks() { start(); menu(); click("Закладки"); shot("13_bookmarks") }
@@ -188,6 +242,17 @@ abstract class Screens(device: String, private val wide: Boolean) : Tour(device)
     @Test fun s28_settings_downloads() { settings("Загрузки"); shot("28_settings_downloads") }
     @Test fun s29_settings_performance() { settings("Производительность"); shot("29_settings_performance") }
     @Test fun s30_settings_about() { settings("О программе"); shot("30_settings_about") }
+    @Test fun s23b_settings_privacy_dark() {
+        start(dark = true); menu(); click("Настройки"); click("Конфиденциальность")
+        shot("23b_privacy_dark_1")
+        repeat(5) { i ->
+            compose.onAllNodes(hasScrollAction()).let { it[it.fetchSemanticsNodes().size - 1] }
+                .performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.4f) }
+            settle()
+            shot("23b_privacy_dark_${i + 2}")
+        }
+    }
+
     @Test fun s31_settings_dark() { start(dark = true); menu(); click("Настройки"); shot("31_settings_dark") }
 }
 
@@ -203,3 +268,24 @@ class PhoneScreens : Screens("phone", wide = false)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = TABLET)
 class TabletScreens : Screens("tablet", wide = true)
+
+/** Небольшое окно с увеличенным шрифтом: обе кнопки не должны уехать под нижнюю панель. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "ru-rRU-w320dp-h568dp-normal-long-notround-any-240dpi-keyshidden-nonav")
+class CompactScreens : Tour("compact") {
+    @Test fun compactOnboarding() {
+        val activity = compose.activity
+        val old = activity.resources.configuration
+        val largeText = android.content.res.Configuration(old).apply { fontScale = 1.35f }
+        @Suppress("DEPRECATION")
+        activity.resources.updateConfiguration(largeText, activity.resources.displayMetrics)
+        start(firstRun = true)
+        compose.onNodeWithText("Разрешить").assertIsDisplayed()
+        compose.onNodeWithText("Не сейчас").assertIsDisplayed()
+        shot("01_large_text_first_run")
+        click("Не сейчас")
+        check(browser.store.firstRunDone)
+        shot("02_start")
+    }
+}

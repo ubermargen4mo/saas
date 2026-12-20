@@ -3,10 +3,18 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// -Ppreview=true — соседняя установка без доступа к данным основной версии.
+val previewBuild = providers.gradleProperty("preview").orNull.toBoolean()
+// Optional separate id for a test install built without the previous Preview certificate.
+val isolatedPreview = providers.gradleProperty("isolatedPreview").orNull.toBoolean()
+require(!isolatedPreview || previewBuild) { "isolatedPreview требует -Ppreview=true" }
+val targetAbi = providers.gradleProperty("hripsAbi").getOrElse("arm64-v8a")
+require(targetAbi in setOf("arm64-v8a", "x86_64", "armeabi-v7a")) { "Нет сборки GeckoView для $targetAbi" }
+
 val geckoVersion = "162.0.20261204170453"
 
 // Номер сборки GitHub Actions: 196 -> 1.1.96, 213 -> 1.2.13, 375 -> 1.3.75
-val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+val buildNumber = providers.gradleProperty("buildNumber").orNull?.toIntOrNull() ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
 
 android {
     namespace = "com.hrips.browser"
@@ -18,11 +26,20 @@ android {
         targetSdk = 36
         versionCode = buildNumber + 100
         versionName = "1.${buildNumber / 100}.${buildNumber % 100}"
-        ndk { abiFilters.add("arm64-v8a") }
-        buildConfigField("String", "UPDATE_REPO", "\"${System.getenv("GITHUB_REPOSITORY") ?: ""}\"")
+        if (previewBuild) {
+            applicationIdSuffix = if (isolatedPreview) ".preview.glass" else ".preview"
+            versionNameSuffix = "-preview"
+        }
+        manifestPlaceholders["browserName"] = when {
+            isolatedPreview -> "panda Glass"
+            previewBuild -> "panda Preview"
+            else -> "panda"
+        }
+        ndk { abiFilters.add(targetAbi) }
+        buildConfigField("String", "UPDATE_REPO", "\"${if (previewBuild) "" else System.getenv("GITHUB_REPOSITORY") ?: ""}\"")
     }
 
-    val keystorePath: String? = System.getenv("KEYSTORE_FILE")
+    val keystorePath: String? = if (previewBuild) null else System.getenv("KEYSTORE_FILE")
     signingConfigs {
         if (keystorePath != null) {
             create("release") {
@@ -74,13 +91,14 @@ android {
 dependencies {
     implementation("org.mozilla.geckoview:geckoview:$geckoVersion")
 
-    implementation(platform("androidx.compose:compose-bom:2026.11.01"))
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.material3:material3:1.6.0-alpha01")
-    implementation("androidx.compose.material3:material3-window-size-class:1.4.0")
+    implementation("androidx.compose.material3:material3:1.6.0-alpha02")
+    implementation("androidx.compose.material3:material3-window-size-class:1.5.0")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation("androidx.browser:browser:1.10.0")
     implementation("com.google.zxing:core:3.5.4")
     // Веб-push без Google: дистрибьютор UnifiedPush (ntfy, Sunup, NextPush), расшифровка RFC 8291 внутри библиотеки.
@@ -98,10 +116,10 @@ dependencies {
 
     // Скриншоты интерфейса на JVM (Robolectric + Roborazzi), без устройства: ./gradlew testDebugUnitTest -Pscreenshots
     testImplementation("org.robolectric:robolectric:4.18.1")
-    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.79.0")
-    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.79.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.82.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.82.0")
     testImplementation("androidx.compose.ui:ui-test-junit4")
-    testImplementation("io.mockk:mockk:1.14.12")
+    testImplementation("io.mockk:mockk:1.14.13")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 

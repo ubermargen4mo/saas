@@ -47,12 +47,12 @@
     </queries>
 
     <application
-        android:enableOnBackInvokedCallback="true"
         android:name=".HripsApp"
-        android:label="hrips"
+        android:label="${browserName}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.Hrips">
@@ -115,13 +115,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
 
-            <intent-filter android:label="Поделиться в hrips">
+            <intent-filter android:label="Поделиться в panda">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
 
-            <intent-filter android:label="Искать в hrips">
+            <intent-filter android:label="Искать в panda">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
@@ -133,7 +133,7 @@
             android:targetActivity=".MainActivity"
             android:enabled="true"
             android:exported="true"
-            android:label="hrips"
+            android:label="${browserName}"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher">
             <intent-filter>
@@ -146,7 +146,7 @@
             android:targetActivity=".MainActivity"
             android:enabled="false"
             android:exported="true"
-            android:label="hrips"
+            android:label="${browserName}"
             android:icon="@mipmap/ic_launcher_dark"
             android:roundIcon="@mipmap/ic_launcher_dark">
             <intent-filter>

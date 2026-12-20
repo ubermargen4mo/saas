@@ -92,6 +92,7 @@ class KeepPageTest {
         browser.onBackground()
         assertEquals(1, keeper.holds)
         assertTrue(keeper.isPrivate)
+        assertEquals("", keeper.title)
     }
 
     @Test
@@ -175,5 +176,36 @@ class KeepPageTest {
         assertFalse(KeepPagePolicy.shouldKeep(enabled = true, quitting = true, home = false, url = "https://x.ru/"))
         assertFalse(KeepPagePolicy.shouldKeep(enabled = true, quitting = false, home = true, url = ""))
         assertFalse(KeepPagePolicy.shouldKeep(enabled = true, quitting = false, home = false, url = "about:blank"))
+    }
+
+    @Test
+    fun restoredBackgroundTabsDoNotAllocateGeckoUntilSelected() {
+        val store = browser.store
+        val tabs = List(80) { i -> TabSnap("https://example.com/$i", "Тест $i", null, "tab$i") }
+        store.saveTabSnapsDeferred({ tabs }, 39)
+        store.flushToDiskBlocking()
+        assertTrue(browser.restore())
+        assertEquals(80, browser.tabs.size)
+        assertEquals("Тест 39", browser.current.title)
+        assertEquals(1, browser.tabs.count { it.sessionIfCreated != null })
+        browser.currentIndex = 27
+        assertEquals(2, browser.tabs.count { it.sessionIfCreated != null })
+        browser.onBackground()
+        assertEquals(2, browser.tabs.count { it.sessionIfCreated != null })
+        val unseen = browser.tabs[0]
+        unseen.close()
+        assertTrue(unseen.sessionIfCreated == null)
+    }
+
+    @Test
+    fun closingHeldTabReleasesBackgroundService() {
+        page("https://example.com/1", "Один")
+        val second = page("https://example.com/2", "Два")
+        browser.onBackground()
+        assertTrue(second.priorityHeld)
+        val before = keeper.releases
+        browser.closeTab(1)
+        assertFalse(second.priorityHeld)
+        assertEquals(before + 1, keeper.releases)
     }
 }
