@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
@@ -324,7 +325,7 @@ object AppLog {
         if (isPrivate) return "(приватная вкладка)"
         if (raw.isNullOrBlank()) return "(пусто)"
         return try {
-            val u = Uri.parse(raw)
+            val u = raw.toUri()
             if (u.scheme == "data" || u.scheme == "blob" || u.scheme == "javascript") "${u.scheme}:…"
             else "${u.scheme}://${u.host ?: ""}${u.path.orEmpty()}".take(200)
         } catch (_: Exception) {

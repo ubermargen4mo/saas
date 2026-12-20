@@ -1,5 +1,8 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
+import androidx.core.graphics.scale
+import androidx.core.graphics.get
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -16,7 +19,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,35 +74,46 @@ object Favicons {
         failedAt.get(key)?.let { SystemClock.elapsedRealtime() - it < FAIL_RETRY_MS } == true
     }
 
+    private val backgrounds = java.util.WeakHashMap<ImageBitmap, Backdrop?>()
+
+    internal fun cached(host: String): ImageBitmap? = synchronized(cacheLock) { memory.get(host.lowercase()) }
+    internal fun backdrop(image: ImageBitmap): Backdrop? = synchronized(cacheLock) { backgrounds[image] }
+
     suspend fun load(context: Context, host: String, network: Boolean = true): ImageBitmap? {
         val key = host.trim().lowercase()
-        if (key.isBlank()) return null
-        synchronized(cacheLock) { memory.get(key) }?.let { return it }
+        if (key.isBlank() || key.length > 245 || '/' in key || '\\' in key) return null
+        cached(key)?.let { return it }
         if (isFailed(key)) return null
-        val bmp = withContext(Dispatchers.IO) {
-            fromDisk(context, key) ?: if (!network) null else hostLocks[(key.hashCode() and Int.MAX_VALUE) % hostLocks.size].withLock {
-                fromDisk(context, key)
-                    ?: if (isFailed(key)) null else networkGate.withPermit { fromNetwork(context, key) }
+        return withContext(Dispatchers.IO) {
+            hostLocks[(key.hashCode() and Int.MAX_VALUE) % hostLocks.size].withLock {
+                cached(key)?.let { return@withLock it }
+                if (isFailed(key)) return@withLock null
+                val bmp = fromDisk(context, key) ?: if (network) {
+                    networkGate.withPermit { fromNetwork(context, key) }
+                } else return@withLock null
+                // Цвет и рамку вычисляем вне потока Compose один раз для каждого декодированного значка.
+                val result = bmp?.asImageBitmap()
+                val bg = result?.let(::backdropFor)
+                synchronized(cacheLock) {
+                    if (result != null) {
+                        memory.put(key, result)
+                        backgrounds[result] = bg
+                        failedAt.remove(key)
+                    } else failedAt.put(key, SystemClock.elapsedRealtime())
+                }
+                result
             }
         }
-        if (bmp == null && !network) return null
-        val img = bmp?.asImageBitmap()
-        synchronized(cacheLock) {
-            if (img != null) {
-                memory.put(key, img)
-                failedAt.remove(key)
-            } else {
-                failedAt.put(key, SystemClock.elapsedRealtime())
-            }
-        }
-        return img
     }
 
     private fun fromDisk(context: Context, host: String): Bitmap? {
         val f = iconFile(context, host)
         if (!f.exists()) return null
         val bmp = decodeSampled { BitmapFactory.decodeFile(f.path, it) }
-        if (bmp == null) f.delete() else f.setLastModified(System.currentTimeMillis())
+        if (bmp == null) f.delete() else {
+            val now = System.currentTimeMillis()
+            if (now - f.lastModified() > 86_400_000L) f.setLastModified(now)
+        }
         return bmp
     }
 
@@ -137,7 +153,7 @@ object Favicons {
         }
 
         var best: Bitmap? = null
-        for (u in candidates.distinct().take(6)) {
+        for (u in candidates.distinct().take(3)) {
             val data = download(u, 1_000_000) ?: continue
             val bmp = decodeSampled { BitmapFactory.decodeByteArray(data, 0, data.size, it) } ?: continue
             val previous = best
@@ -155,7 +171,7 @@ object Favicons {
         val bmp = best ?: return null
         val scale = minOf(1f, ICON_MAX_PX.toFloat() / bmp.width, ICON_MAX_PX.toFloat() / bmp.height)
         val scaled = if (scale < 1f) {
-            Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true)
+            bmp.scale((bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true)
         } else bmp
         if (scaled !== bmp) bmp.recycle()
         writeToDisk(context, host, scaled)
@@ -166,7 +182,7 @@ object Favicons {
         val right = b.width - 1
         val bottom = b.height - 1
         return listOf(0 to 0, right to 0, 0 to bottom, right to bottom)
-            .all { (x, y) -> AndroidColor.alpha(b.getPixel(x, y)) >= OPAQUE_ALPHA }
+            .all { (x, y) -> AndroidColor.alpha(b[x, y]) >= OPAQUE_ALPHA }
     }
 
     private fun decodeSampled(decode: (BitmapFactory.Options) -> Bitmap?): Bitmap? {
@@ -223,14 +239,16 @@ fun Favicon(
     fallback: @Composable () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
-    val host = remember(url) { if (url.isBlank()) null else Uri.parse(url).host }
-    val bitmap by produceState<ImageBitmap?>(null, host, network) {
-        value = if (host == null) null else Favicons.load(context, host, network)
+    val host = remember(url) { if (url.isBlank()) null else url.toUri().host }
+    // При смене адреса не показывать значок прежнего сайта до завершения запроса.
+    var bitmap by remember(host) { mutableStateOf(host?.let(Favicons::cached)) }
+    LaunchedEffect(host, network) {
+        if (host != null && bitmap == null) bitmap = Favicons.load(context, host, network)
     }
     val neutral = MaterialTheme.colorScheme.surfaceContainerHighest
     val b = bitmap
     if (b != null && fill) {
-        val backdrop = remember(b, neutral) { backdropFor(b) ?: Backdrop(neutral, false) }
+        val backdrop = remember(b, neutral) { Favicons.backdrop(b) ?: Backdrop(neutral, false) }
         Box(Modifier.size(size).then(if (shape != null) Modifier.clip(shape) else Modifier).background(backdrop.color)) {
             if (backdrop.inset) {
                 Image(b, null, Modifier.fillMaxSize().padding(size * 0.12f), contentScale = ContentScale.Fit)
@@ -245,11 +263,11 @@ fun Favicon(
     }
 }
 
-private class Backdrop(val color: Color, val inset: Boolean)
+internal class Backdrop(val color: Color, val inset: Boolean)
 
 private fun backdropFor(img: ImageBitmap): Backdrop? = try {
     val bmp = img.asAndroidBitmap()
-    val corner = bmp.getPixel(minOf(1, bmp.width - 1), minOf(1, bmp.height - 1))
+    val corner = bmp[minOf(1, bmp.width - 1), minOf(1, bmp.height - 1)]
     when {
         AndroidColor.alpha(corner) >= 200 -> Backdrop(Color(corner), false)
         isElongated(bmp) -> Backdrop(Color.White, true)

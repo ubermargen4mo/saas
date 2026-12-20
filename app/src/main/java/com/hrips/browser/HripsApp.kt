@@ -79,6 +79,7 @@ class HripsApp : Application() {
     private val browserDelegate = lazy {
         adBlock.onInstalled = { extensions.refresh() }
         adBlock.install()
+        PictureHints.install(runtime)
         if (resources.configuration.smallestScreenWidthDp >= 600) ThemeColor.install(runtime)
         MainThread.handler.postDelayed({
             removeLegacyExtensions()
@@ -124,6 +125,8 @@ class HripsApp : Application() {
     override fun onCreate() {
         super.onCreate()
         if (isMainProcess()) {
+            // Параллельно загрузке настроек и запуску движка.
+            TabRootPrefetch.start(filesDir)
             AppLog.configProvider = {
                 "защита от слежения=${store.trackingProtection} (строгая=${store.strictProtection}), GPC=${store.gpc}, HTTPS-режим=${store.httpsMode}, " +
                     "DoH-режим=${store.dohMode}, обрезка параметров=${store.stripTrackingParams}, " +
@@ -136,7 +139,6 @@ class HripsApp : Application() {
             AppExecutors.startThread("hrips-startup-mark") { store.markStartupBegin() }
             MainThread.handler.postDelayed({ store.markStartupStable() }, STARTUP_STABLE_MS)
             if (BuildConfig.DEBUG) enableStrictMode()
-            TabRootPrefetch.start(filesDir)
             AppExecutors.startThread("hrips-cleanup") { UploadFiles.cleanup(this) }
         }
         Notices.init(this)

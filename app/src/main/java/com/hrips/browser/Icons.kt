@@ -36,6 +36,17 @@ object HripsIcons {
             moveTo(5.5f, 12.35f); lineTo(12f, 18.85f); lineTo(18.5f, 12.35f)
         }
     }
+    val StackedTabs by lazy {
+        icon("StackedTabs", stroke = 1.8f) {
+            roundRect(3.25f, 7.25f, 13.5f, 13.5f, 3.4f)
+            moveTo(7.95f, 4.55f)
+            curveTo(8.52f, 3.65f, 9.54f, 3.25f, 10.7f, 3.25f)
+            horizontalLineTo(17.35f)
+            arcTo(3.4f, 3.4f, 0f, false, true, 20.75f, 6.65f)
+            verticalLineTo(13.4f)
+            curveTo(20.75f, 14.63f, 20.15f, 15.62f, 19.26f, 16.14f)
+        }
+    }
     val MoreVert by lazy { fillIcon("MoreVert") { circle(12f, 6f, 2f); circle(12f, 12f, 2f); circle(12f, 18f, 2f) } }
 
     val Home by lazy { icon("Home") { home() } }

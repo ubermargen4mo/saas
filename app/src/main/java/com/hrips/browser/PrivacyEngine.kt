@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.net.Uri
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
@@ -62,7 +63,7 @@ object PrivacyEngine {
     }
 
     fun isValidDoh(text: String): Boolean {
-        val u = runCatching { Uri.parse(text.trim()) }.getOrNull() ?: return false
+        val u = runCatching { text.trim().toUri() }.getOrNull() ?: return false
         return u.scheme.equals("https", ignoreCase = true) && !u.host.isNullOrEmpty()
     }
 

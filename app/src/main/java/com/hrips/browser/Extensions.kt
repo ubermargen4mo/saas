@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -244,7 +245,7 @@ class Extensions(private val runtime: GeckoRuntime) {
 
     private fun isTrustedSource(xpiUrl: String): Boolean {
         if ('\\' in xpiUrl) return false
-        val u = runCatching { Uri.parse(xpiUrl) }.getOrNull() ?: return false
+        val u = runCatching { xpiUrl.toUri() }.getOrNull() ?: return false
         val host = u.host?.lowercase() ?: return false
         return u.scheme.equals("https", true) && u.userInfo == null && (host == AMO_HOST || host.endsWith(".$AMO_HOST"))
     }

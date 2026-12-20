@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -44,7 +45,7 @@ object Amo {
 
     suspend fun search(query: String): Result<List<AmoAddon>> = withContext(Dispatchers.IO) {
         try {
-            val b = Uri.parse(SEARCH).buildUpon()
+            val b = SEARCH.toUri().buildUpon()
                 .appendQueryParameter("app", "android")
                 .appendQueryParameter("type", "extension")
                 .appendQueryParameter("page_size", "30")
@@ -145,7 +146,7 @@ object RemoteImages {
     }
 
     private fun download(url: String): Bitmap? {
-        val parsed = Uri.parse(url)
+        val parsed = url.toUri()
         if (!parsed.scheme.equals("https", true) || parsed.host.isNullOrBlank()) return null
         val c = openConnection(url)
         try {

@@ -1,7 +1,6 @@
 package com.hrips.browser
 
 import android.content.Context
-import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,11 +55,16 @@ fun DownloadsScreen(downloads: Downloads, onBack: () -> Unit) {
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     val all = downloads.items.toList()
-    val kinds = FileKind.entries.filter { k -> all.any { fileKind(it) == k } }
+    val kinds = remember(all) {
+        val present = all.mapTo(mutableSetOf(), ::fileKind)
+        FileKind.entries.filter { it in present }
+    }
     val activeFilter = filter?.takeIf { it in kinds }
     val q = query.trim()
-    val shown = all.filter {
-        (activeFilter == null || fileKind(it) == activeFilter) && (q.isEmpty() || it.name.contains(q, ignoreCase = true))
+    val shown = remember(all, activeFilter, q) {
+        if (activeFilter == null && q.isEmpty()) all else all.filter {
+            (activeFilter == null || fileKind(it) == activeFilter) && (q.isEmpty() || it.name.contains(q, ignoreCase = true))
+        }
     }
     val running = shown.filter { downloads.isOngoing(it) }
     val done = shown.filter { it.status == DlStatus.DONE }
@@ -213,7 +217,7 @@ private fun DownloadRow(d: DownloadItem, shape: Shape, downloads: Downloads) {
                         when {
                             d.saving -> LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
                             status == DlStatus.RUNNING && known ->
-                                LinearWavyProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
                             status == DlStatus.RUNNING || (status == DlStatus.QUEUED && !known) ->
                                 LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
                             else -> LinearProgressIndicator(
@@ -227,7 +231,7 @@ private fun DownloadRow(d: DownloadItem, shape: Shape, downloads: Downloads) {
                     }
                     DlStatus.DONE -> Text(
                         Formatter.formatShortFileSize(context, d.done) +
-                            if (d.finishedAt > 0) " • " + DateUtils.getRelativeTimeSpanString(d.finishedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) else "",
+                            if (d.finishedAt > 0) " • " + downloadTime(d.finishedAt) else "",
                         style = MaterialTheme.typography.bodyMedium,
                         color = cs.onSurfaceVariant,
                     )
@@ -239,7 +243,7 @@ private fun DownloadRow(d: DownloadItem, shape: Shape, downloads: Downloads) {
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (d.done > 0 && d.canRetry) {
+                        if (d.done > 0 && d.canRetry && d.validator != null) {
                             Text(
                                 "Скачано ${Formatter.formatShortFileSize(context, d.done)}: продолжится с этого места",
                                 style = MaterialTheme.typography.bodySmall,
@@ -334,7 +338,7 @@ private fun runningLine(context: Context, d: DownloadItem): String {
     val head = if (d.total > 0) "$done из ${Formatter.formatShortFileSize(context, d.total)}" else done
     return when {
         d.saving -> "Сохранение в «Загрузки»…"
-        d.status == DlStatus.PAUSED -> "Приостановлено • $head"
+        d.status == DlStatus.PAUSED -> if (d.validator == null) "Пауза • начнётся заново" else "Приостановлено • $head"
         d.status == DlStatus.WAITING -> (d.waitReason ?: "Ожидание") + " • $head"
         d.status == DlStatus.QUEUED -> if (d.done > 0) "В очереди • $head" else "В очереди"
         else -> {
@@ -346,14 +350,29 @@ private fun runningLine(context: Context, d: DownloadItem): String {
 }
 
 private fun runningSummary(context: Context, running: List<DownloadItem>): String? {
-    val speed = running.filter { it.status == DlStatus.RUNNING }.sumOf { it.speed }
+    var speed = 0L
+    var left: Long? = null
+    var unknown = false
+    running.forEach { item ->
+        if (item.status != DlStatus.RUNNING) return@forEach
+        val rate = item.speed
+        speed += rate
+        if (item.total <= 0 || rate <= 0) unknown = true
+        else left = maxOf(left ?: 0, (item.total - item.done) / rate)
+    }
     if (speed <= 0) return null
-    val left = running.filter { it.total > 0 && it.speed > 0 }.maxOfOrNull { ((it.total - it.done) / it.speed).coerceAtLeast(0) }
     val s = Formatter.formatFileSize(context, speed) + "/с"
-    return if (left != null) "$s • через ${duration(left)}" else s
+    val seconds = left
+    return if (!unknown && seconds != null && seconds > 0) "$s • через ${duration(seconds)}" else s
 }
 
+private val dateFormat = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy · HH:mm", java.util.Locale.ROOT)
+
+internal fun downloadTime(finishedAt: Long): String =
+    java.time.Instant.ofEpochMilli(finishedAt).atZone(java.time.ZoneId.systemDefault()).format(dateFormat)
+
 private fun duration(sec: Long): String = when {
+    sec <= 0 -> "меньше секунды"
     sec < 60 -> "$sec с"
     sec < 3600 -> "${sec / 60} мин"
     else -> "${sec / 3600} ч ${sec % 3600 / 60} мин"

@@ -1,5 +1,7 @@
 package com.hrips.browser
 
+import androidx.core.database.sqlite.transaction
+import androidx.core.content.edit
 import android.content.ContentValues
 import android.content.Context
 import android.content.SharedPreferences
@@ -45,19 +47,17 @@ internal class HistoryDatabase(context: Context, private val legacy: SharedPrefe
     private fun db(): SQLiteDatabase {
         val db = writableDatabase
         if (!ready) {
-            db.beginTransaction()
-            try {
+            db.transaction {
                 val migrated = db.rawQuery("SELECT 1 FROM history_meta WHERE key='legacy_v1'", null).use { it.moveToFirst() }
                 if (!migrated) {
                     // Reverse newest-first JSON so equal timestamps keep the previous ordering.
                     loadLegacy().asReversed().forEach { insert(db, it) }
                     db.execSQL("INSERT INTO history_meta VALUES ('legacy_v1')")
                 }
-                db.setTransactionSuccessful()
-            } finally { db.endTransaction() }
+            }
             // Only remove the JSON after the transaction is durable. The marker prevents re-import after a crash.
-            if (legacy.contains("history")) legacy.edit().remove("history").commit()
-            if (olderLegacy.contains("history")) olderLegacy.edit().remove("history").commit()
+            if (legacy.contains("history")) legacy.edit { remove("history") }
+            if (olderLegacy.contains("history")) olderLegacy.edit { remove("history") }
             ready = true
         }
         return db

@@ -2,6 +2,11 @@
 
 package com.hrips.browser
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+
+import androidx.compose.ui.text.font.FontWeight
+
 import androidx.compose.ui.unit.IntOffset
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
@@ -345,11 +350,12 @@ private fun PromptPanel(p: PendingDownload, downloads: Downloads) {
     val dragState = rememberDraggableState { d -> dragY = (dragY + d).coerceAtLeast(0f) }
 
     Surface(
-        shape = HripsShapes.XL,
-        color = cs.surfaceContainerHigh,
-        shadowElevation = 8.dp,
+        shape = PanelShape,
+        color = panelFill(cs),
+        border = panelEdge(cs),
+        shadowElevation = 10.dp,
         modifier = Modifier
-            .widthIn(max = 560.dp)
+            .widthIn(max = 520.dp)
             .fillMaxWidth()
             .padding(12.dp)
             .imePadding()
@@ -370,26 +376,29 @@ private fun PromptPanel(p: PendingDownload, downloads: Downloads) {
                 },
             ),
     ) {
-        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 20.dp)) {
+        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp)) {
             Box(
                 Modifier
                     .align(Alignment.CenterHorizontally)
                     .size(width = 32.dp, height = 4.dp)
                     .background(cs.onSurfaceVariant.copy(alpha = 0.4f), CircleShape),
             )
-            Text(
-                "Загрузить файл?",
-                style = MaterialTheme.typography.titleLarge,
-                color = cs.onSurface,
-                modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 18.dp),
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // Same layout as every action menu: what this is on top, details in an island, then the decision.
+            Row(Modifier.padding(start = 6.dp, end = 6.dp, top = 14.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 KindBadge(
-                    kind, 56.dp,
+                    kind, 48.dp,
                     Modifier
                         .onGloballyPositioned { iconCenter = it.boundsInRoot().center }
                         .graphicsLayer { alpha = if (fx.flight != null) 0f else 1f },
                 )
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Text("Загрузить файл?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                    val size = if (p.total > 0) Formatter.formatShortFileSize(context, p.total) else "размер неизвестен"
+                    val meta = listOfNotNull(size, p.host, if (p.isPrivate) "приватная вкладка" else null).joinToString(" · ")
+                    Text(meta, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                }
+            }
+            Box(Modifier.fillMaxWidth()) {
                 HripsField(
                     value = name,
                     onValueChange = { name = it },
@@ -397,20 +406,10 @@ private fun PromptPanel(p: PendingDownload, downloads: Downloads) {
                     trailingIcon = { Icon(HripsIcons.Pencil, null, Modifier.size(20.dp)) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { accept() }),
-                    modifier = Modifier.weight(1f).padding(start = 16.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            val size = if (p.total > 0) Formatter.formatShortFileSize(context, p.total) else "размер неизвестен"
-            val meta = listOfNotNull(size, p.host, if (p.isPrivate) "приватная вкладка" else null).joinToString(" · ")
-            Text(
-                meta,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium,
-                color = cs.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 14.dp),
-            )
-            Row(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 ToolButton(
                     "Отмена", null, cs.surfaceContainerHighest, cs.onSurface, segCorners(2, 2, 0, 28.dp, 8.dp),
                     Modifier.weight(1f), onClick = { downloads.decline(p) },

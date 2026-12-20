@@ -5,16 +5,17 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.Uri
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.net.toUri
+import java.util.UUID
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.WebResponse
-import java.util.UUID
 
 fun applyPrivateDefaults(runtime: GeckoRuntime) {
     runtime.settings.contentBlocking.setCookieBehaviorPrivateMode(
@@ -85,6 +86,9 @@ internal const val WARM_TAB_MS = 10 * 60_000L
 /** Вкладка с набранным в формах текстом держится дольше: регистрация, письмо, запрос в чат. */
 internal const val WARM_FORM_TAB_MS = 30 * 60_000L
 
+/** Одноразовый переход из Android. Последний запрос заменяет предыдущий до показа окна. */
+internal enum class BrowserDestination { PAGE, DOWNLOADS }
+
 class Browser(
     val runtime: GeckoRuntime,
     val store: Store,
@@ -138,6 +142,7 @@ class Browser(
             if (isAppVisible && previous !== next) {
                 previous?.let { setTabActive(it, false, false) }
                 next?.let { setTabActive(it, true, true) }
+                scheduleStateSaveIdle()
             }
         }
     val current: Tab
@@ -147,12 +152,19 @@ class Browser(
 
     fun saveUrl(uri: String, referrer: String?, incognito: Boolean = false) {
         fetch(uri, referrer, incognito) { r ->
-            if (r != null && r.statusCode in 200..299) downloads.request(r, incognito, referrer) else downloads.toast("Не удалось скачать файл")
+            if (r != null && r.statusCode in 200..299) {
+                downloads.request(r, incognito, referrer)
+            } else {
+                downloads.discard(r)
+                downloads.toast("Не удалось скачать файл")
+            }
         }
     }
 
     fun fetch(uri: String, referrer: String?, incognito: Boolean = false, onDone: (WebResponse?) -> Unit) =
         engine.fetch(uri, referrer, incognito, onDone = onDone)
+
+    internal fun fetchPreview(url: String, referrer: String? = null) = engine.fetchPreview(url, referrer)
 
     fun fetchRange(
         uri: String,
@@ -172,16 +184,17 @@ class Browser(
     }
 
     fun setTabActive(tab: Tab, active: Boolean, focused: Boolean = active) {
-        val previousSession = tab.session
+        val previousSession = tab.sessionIfCreated
         if (active) tab.ensureLoaded()
-        val currentSession = tab.session
+        val currentSession = tab.sessionIfCreated ?: return
         // Уход с вкладки при открытом браузере (переключение вкладок): её процесс ещё какое-то время держится,
         // чтобы при возврате, например после копирования кода из соседней вкладки, страница не перезагрузилась.
         // Отметка ставится до смены видимости, чтобы приоритет не успел упасть.
-        if (!active && isAppVisible && tab.isShown && tabs.contains(tab)) keepWarm(tab)
+        if (!active && isAppVisible && tab.isShown && !tab.home && tabs.contains(tab)) keepWarm(tab)
         val visibilityChanged = tab.setVisibility(active, focused)
         if (active && warmTabs.remove(tab) != null) {
             formTabs.remove(tab)
+            if (warmTabs.isEmpty()) mainHandler.removeCallbacks(warmExpiry)
             tab.setPriorityHold(tab === keepAliveTab)
         }
         tab.syncEngineActive(keepActive = media.isPlaying(currentSession))
@@ -199,26 +212,41 @@ class Browser(
         }
     }
 
-    private fun warmHost(host: String?) {
-        if (!host.isNullOrBlank()) MainThread.run { engine.warm(host) }
-    }
+    private var power: PowerManager? = null
+    @Volatile private var unmetered = false
+    private fun canWarm(): Boolean = isAppVisible && tabManager.current?.isPrivate == false &&
+        unmetered && Connectivity.online && power?.isPowerSaveMode != true
 
     fun connectHost(host: String?) {
-        if (!host.isNullOrBlank()) MainThread.run { engine.connect(host) }
+        if (!host.isNullOrBlank()) MainThread.run { if (canWarm()) engine.connect(host) }
     }
 
-    private fun warmStartHosts() {
-        warmHost(runCatching { Uri.parse(SearchEngines.current.template).host }.getOrNull())
-        store.speedDial.take(6).forEach { warmHost(runCatching { Uri.parse(it.url).host }.getOrNull()) }
+    // Не конкурируем с загрузкой восстановленной страницы. Быстрый переход с «Домой» отменяет прогрев.
+    private val warmHome = Runnable {
+        if (tabManager.current?.home != true || !canWarm()) return@Runnable
+        SearchEngines.current.template.toUri().host?.let(engine::warm)
+        store.speedDial.take(3).forEach { it.url.toUri().host?.let(engine::warm) }
+    }
+
+    private fun updateWarmNetwork(caps: NetworkCapabilities?) {
+        unmetered = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
     fun watchNetwork(context: Context) {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
         try {
-            Connectivity.online = cm.getNetworkCapabilities(cm.activeNetwork)
-                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ?: false
+            power = context.getSystemService(PowerManager::class.java)
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+            Connectivity.online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ?: false
+            updateWarmNetwork(caps)
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    updateWarmNetwork(caps)
+                }
+
                 override fun onLost(network: Network) {
+                    unmetered = false
                     Connectivity.online = false
                 }
 
@@ -242,7 +270,8 @@ class Browser(
         keepAliveTab = null
         backgroundKeeper?.release()
         isAppVisible = true
-        warmStartHosts()
+        mainHandler.removeCallbacks(warmHome)
+        if (tabManager.current?.home == true && canWarm()) mainHandler.postDelayed(warmHome, 650L)
         syncTabActivity()
         refreshPriorityHolds()
         // Сеть могла вернуться, пока браузер был свёрнут: колбэк сети в фоне повтор не делает.
@@ -262,6 +291,7 @@ class Browser(
 
     fun onBackground() {
         AppLog.i("Browser", "onBackground")
+        mainHandler.removeCallbacks(warmHome)
         flushPendingClose()
         mainHandler.removeCallbacks(saveRunnable)
         // Свежее состояние страниц (с набранным текстом) придёт в onSessionStateChange и сразу запишется на диск:
@@ -269,19 +299,19 @@ class Browser(
         tabs.forEach { if (!it.isPrivate) it.flushSessionState() }
         saveState()
         isAppVisible = false
-        tabs.forEach { setTabActive(it, false, false) }
         mainHandler.removeCallbacks(releaseKeepAlive)
         val keep = tabManager.current?.takeIf { KeepPagePolicy.shouldKeep(store.keepPageInBackground, quitting, it.home, it.url) }
         keepAliveTab = keep
+        // Приоритет остаётся высоким и в момент передачи страницы фоновой службе.
         refreshPriorityHolds()
+        tabs.forEach { setTabActive(it, false, false) }
         if (keep != null) {
             val minutes = store.keepAliveMinutes
             // Таймер на случай, если служба не запустилась; у службы свой таймер, который идёт и во сне устройства.
             if (minutes > 0) mainHandler.postDelayed(releaseKeepAlive, minutes * 60_000L)
-            val started = backgroundKeeper?.hold(keep.label(), keep.isPrivate, minutes) { releaseBackgroundHold() } ?: false
+            val started = backgroundKeeper?.hold(if (keep.isPrivate) "" else keep.label(), keep.isPrivate, minutes) { releaseBackgroundHold() } ?: false
             AppLog.i("Browser") { "держу текущую страницу в фоне: служба=${started}, минут=$minutes, вкладок с формами=${formTabs.size}" }
         }
-        scheduleStateSave()
     }
 
     /** Срок удержания вышел или пользователь отпустил страницу из уведомления: приоритет возвращается обычный. */
@@ -321,20 +351,28 @@ class Browser(
     private fun refreshPriorityHolds() {
         mainHandler.removeCallbacks(warmExpiry)
         val now = SystemClock.elapsedRealtime()
-        val alive = tabs.toHashSet()
-        val expired = warmTabs.entries.filter { (t, until) -> t !in alive || (isAppVisible && until <= now) }.map { it.key }
+        val expired = warmTabs.entries.filter { (t, until) -> until <= now || t !in tabs }.map { it.key }
         expired.forEach {
             warmTabs.remove(it)
             formTabs.remove(it)
             it.setPriorityHold(false)
         }
-        keepAliveTab?.let { if (it !in alive) { it.setPriorityHold(false); keepAliveTab = null } }
+        keepAliveTab?.let {
+            if (it !in tabs) {
+                it.setPriorityHold(false)
+                keepAliveTab = null
+                mainHandler.removeCallbacks(releaseKeepAlive)
+                backgroundKeeper?.release()
+            }
+        }
         val held = keepAliveTab
         tabs.forEach { t ->
             val hold = if (isAppVisible) t in warmTabs else held != null && (t === held || t in formTabs)
             t.setPriorityHold(hold)
         }
-        if (isAppVisible) warmTabs.values.minOrNull()?.let { mainHandler.postDelayed(warmExpiry, (it - now).coerceAtLeast(1_000L)) }
+        val next = if (isAppVisible) warmTabs.values.minOrNull()
+        else if (held != null) formTabs.mapNotNull { warmTabs[it] }.minOrNull() else null
+        if (next != null) mainHandler.postDelayed(warmExpiry, (next - now).coerceAtLeast(1_000L))
     }
 
     @Suppress("DEPRECATION")
@@ -345,14 +383,15 @@ class Browser(
         // С Android 14 приходят только UI_HIDDEN и BACKGROUND, поэтому для них нехватка памяти проверяется отдельно.
         val hiddenAndLow = (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN || level == ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) && lowMemory()
         if (!critical && !hiddenAndLow) return
+        val selected = tabManager.current ?: return
         val suspended = tabs
-            .filter { it !== current && it !== keepAliveTab && it !in formTabs && it.session.isOpen && !it.loading && !it.fullscreen && !media.isPlaying(it.session) }
+            .filter { it !== selected && it !== keepAliveTab && it !in formTabs && it.sessionIfCreated?.isOpen == true && !it.loading && !it.fullscreen && !media.isPlaying(it.session) }
             .sortedByDescending { it.lastActivatedAt() }
-            .drop(MIN_ACTIVE_TABS)
+            .drop(if (critical) 0 else MIN_ACTIVE_TABS)
             .count { it.suspend() }
         if (suspended > 0) {
             scheduleStateSave()
-            AppLog.w("Memory", "Приостановлено вкладок: $suspended, открытых сессий осталось: ${tabs.count { it.session.isOpen }}")
+            AppLog.w("Memory", "Приостановлено вкладок: $suspended, открытых сессий осталось: ${tabs.count { it.sessionIfCreated?.isOpen == true }}")
         }
     }
 
@@ -396,7 +435,7 @@ class Browser(
         promptDelegate = prompts.delegate,
         onNewWindow = { opener, u -> openPopup(opener, u) },
         onPageClose = { closeFromPage(it) },
-        onMenu = { contextMenu = it },
+        onMenu = { if (it.tabId == tabManager.current?.id) contextMenu = it },
         onExternal = { u, g, from -> external.handle(u, g, from) },
         media = media,
         savedState = savedState,
@@ -416,13 +455,17 @@ class Browser(
         val blankPopup = tab.popup && tabs.contains(tab) && !tab.canGoBack && tab.title.isBlank()
         if (blankPopup) {
             val old = tabs.indexOf(tab)
-            val parentIndex = tab.parent?.let { tabs.indexOf(it) } ?: -1
+            val wasCurrent = tab === tabManager.current
             tabManager.removeAt(old)
             if (tabs.isEmpty()) {
                 newTab()
-            } else {
-                currentIndex = if (parentIndex >= 0) parentIndex else (old - 1).coerceIn(0, tabs.lastIndex)
+            } else if (wasCurrent) {
+                // Родитель мог переместиться правее окна загрузки. Индекс нужен уже ПОСЛЕ удаления.
+                val parent = tab.parent?.let(tabs::indexOf)?.takeIf { it >= 0 }
+                currentIndex = parent ?: (old - 1).coerceIn(0, tabs.lastIndex)
+                syncIfVisible()
             }
+            scheduleStateSave()
             if (tab.isPrivate) privateTabRemoved()
             dropLinksToRemovedTabs()
         }
@@ -433,12 +476,14 @@ class Browser(
         val tab = create(uri, openNow = false, isPrivate = opener.isPrivate, sharedContextId = opener.contextId)
         tab.parent = opener
         tabManager.add(tab)
+        scheduleStateSave()
         return tab.session
     }
 
     fun openForExtension(url: String, active: Boolean, engineWillLoad: Boolean = false): GeckoSession {
         val tab = create(url, openNow = !engineWillLoad)
         tabManager.add(tab, select = active)
+        scheduleStateSave()
         syncIfVisible()
         return tab.session
     }
@@ -477,6 +522,14 @@ class Browser(
     }
 
     fun applyPrivacy() = PrivacyEngine.apply(runtime, store)
+
+    internal var requestedDestination by mutableStateOf<BrowserDestination?>(null)
+
+    /** Открываем ссылку поверх экрана, на котором пользователь оставил браузер. */
+    internal fun openIncoming(url: String, fromApp: Boolean = false) {
+        newTab(url, returnToPrevious = false).fromApp = fromApp
+        requestedDestination = BrowserDestination.PAGE
+    }
 
     fun newTab(url: String = "", incognito: Boolean = false, returnToPrevious: Boolean = true): Tab {
         val previous = tabManager.current
@@ -517,6 +570,7 @@ class Browser(
         if (blank != null) tabManager.remove(blank)
         tabManager.add(tab)
         blank?.close()
+        syncIfVisible()
         scheduleStateSave()
     }
 
@@ -590,7 +644,7 @@ class Browser(
     fun flushPendingClose(only: ((Tab) -> Boolean)? = null) {
         val doomed = if (only == null) pendingClose.toList() else pendingClose.filter(only)
         if (doomed.isEmpty()) return
-        pendingClose.removeAll(doomed)
+        if (only == null) pendingClose.clear() else pendingClose.removeAll(doomed.toHashSet())
         doomed.forEach { it.close() }
         clearOrphanContexts(doomed)
         scheduleStateSave()
@@ -644,6 +698,7 @@ class Browser(
                 else "Приложение упало при запуске: вкладки открыты без сохранённого состояния страниц",
             )
         }
+        val restoredTabs = ArrayList<Tab>(snaps.size)
         snaps.forEachIndexed { i, snap ->
             val replaced = dropPage && i == selected
             val tab = create(
@@ -654,8 +709,10 @@ class Browser(
                 // Выбранная вкладка откроется при показе (onStart). Если запуск открыл ссылку в новой вкладке, старая не грузится зря.
                 deferOpen = true,
             )
-            tabManager.add(tab, select = false)
+            restoredTabs.add(tab)
         }
+        // Одна мутация SnapshotStateList, без копирования списка на каждой из сотен вкладок.
+        tabs.addAll(restoredTabs)
         currentIndex = selected
         syncIfVisible()
         return true

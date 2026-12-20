@@ -41,6 +41,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -155,7 +156,7 @@ fun ExtensionsScreen(
     startOnStore: Boolean,
     onBack: () -> Unit,
 ) {
-    var tab by remember { mutableStateOf(if (startOnStore) 1 else 0) }
+    var tab by remember { mutableIntStateOf(if (startOnStore) 1 else 0) }
     var toRemove by remember { mutableStateOf<WebExtension?>(null) }
     var expanded by remember { mutableStateOf<String?>(null) }
 
@@ -163,7 +164,7 @@ fun ExtensionsScreen(
     var results by remember { mutableStateOf<List<AmoAddon>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
-    var reload by remember { mutableStateOf(0) }
+    var reload by remember { mutableIntStateOf(0) }
     LaunchedEffect(tab, query, reload) {
         if (tab != 1) return@LaunchedEffect
         loading = true
@@ -179,7 +180,7 @@ fun ExtensionsScreen(
     val mine = installed.filter { !it.isBuiltIn || it.id == AdBlock.EXTENSION_ID }
     val toggle: (String) -> Unit = { id -> expanded = if (expanded == id) null else id }
 
-    var shown by remember { mutableStateOf(tab) }
+    var shown by remember { mutableIntStateOf(tab) }
     val slide = remember { Animatable(0f) }
     LaunchedEffect(tab) {
         if (shown == tab) {
@@ -215,7 +216,7 @@ fun ExtensionsScreen(
                 PillTabs(listOf("Установленные (${mine.size})", "Каталог"), tab, { tab = it })
             }
         },
-        listModifier = Modifier.graphicsLayer {
+        modifier = Modifier.graphicsLayer {
             translationX = slide.value * size.width * 0.18f
             alpha = (1f - abs(slide.value)).coerceIn(0f, 1f)
         },

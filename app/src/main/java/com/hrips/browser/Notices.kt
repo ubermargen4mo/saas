@@ -67,7 +67,7 @@ class Notice(
 )
 
 object Notices {
-    private var app: Context? = null
+    private var app: android.app.Application? = null
     private var hosts = 0
     private var seq = 0L
 
@@ -75,12 +75,15 @@ object Notices {
         private set
 
     fun init(context: Context) {
-        app = context.applicationContext
+        app = context.applicationContext as? android.app.Application
     }
 
     internal fun attach() { hosts++ }
 
-    internal fun detach() { hosts = max(0, hosts - 1) }
+    internal fun detach() {
+        hosts = max(0, hosts - 1)
+        if (hosts == 0) current = null // отпустить замыкание действия вместе с Activity
+    }
 
     fun show(
         text: String,

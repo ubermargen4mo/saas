@@ -1,12 +1,13 @@
 package com.hrips.browser
 
+import androidx.core.graphics.createBitmap
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
-import android.media.ExifInterface
+import androidx.exifinterface.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
 import org.json.JSONArray
@@ -222,7 +223,7 @@ object ImageSearch {
                 if (t !== bmp) bmp.recycle()
                 bmp = t
             }
-            val flat = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
+            val flat = createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
             Canvas(flat).apply { drawColor(Color.WHITE); drawBitmap(bmp, 0f, 0f, null) }
             bmp.recycle()
             val out = ByteArrayOutputStream()

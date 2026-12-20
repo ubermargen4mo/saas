@@ -165,7 +165,7 @@ private fun copySecret(context: Context, text: String, what: String, sensitive: 
 @Composable
 private fun SiteAvatar(origin: String, size: Dp) {
     val cs = MaterialTheme.colorScheme
-    Favicon(url = origin, size = size, shape = CircleShape) {
+    Favicon(url = origin, size = size, shape = CircleShape, network = false) {
         Box(Modifier.size(size).clip(CircleShape).background(cs.primaryContainer), contentAlignment = Alignment.Center) {
             Text(
                 initial(displayHost(origin)),
@@ -222,7 +222,7 @@ internal fun PasswordsSettingsPage(app: HripsApp, onOpenPasswords: () -> Unit, o
     PageScaffold("Пароли и автозаполнение", onBack) {
         when (mode) {
             PasswordMode.BUILTIN -> HeroBanner(
-                title = "Пароли Hrips",
+                title = "Пароли Panda",
                 subtitle = if (vault.logins.isEmpty()) "Пока ничего не сохранено" else "Сохранено: " + passwordsCount(vault.logins.size),
                 icon = HripsIcons.PasswordKey,
                 badge = Badge.CLOVER,
@@ -231,7 +231,7 @@ internal fun PasswordsSettingsPage(app: HripsApp, onOpenPasswords: () -> Unit, o
             )
             PasswordMode.SYSTEM -> HeroBanner(
                 title = "Системное автозаполнение",
-                subtitle = "Hrips использует автозаполнение Android: Google, Bitwarden, 1Password и другие менеджеры.",
+                subtitle = "Panda использует автозаполнение Android: Google, Bitwarden, 1Password и другие менеджеры.",
                 icon = HripsIcons.PasswordKey,
                 badge = Badge.CLOVER,
                 tone = 3,
@@ -239,7 +239,7 @@ internal fun PasswordsSettingsPage(app: HripsApp, onOpenPasswords: () -> Unit, o
             )
             PasswordMode.OFF -> HeroBanner(
                 title = "Менеджер паролей выключен",
-                subtitle = "Hrips не сохраняет и не подставляет пароли.",
+                subtitle = "Panda не сохраняет и не подставляет пароли.",
                 icon = HripsIcons.Lock,
                 badge = Badge.CLOVER,
                 tone = 3,
@@ -457,7 +457,7 @@ fun PasswordsScreen(vault: PasswordVault, onOpenSite: (String) -> Unit, onBack: 
             onDismiss = { dialog = null },
         ) {
             dialog = null
-            gate.require("Выгрузка паролей") { exportLauncher.launch("hrips-passwords.csv") }
+            gate.require("Выгрузка паролей") { exportLauncher.launch("panda-passwords.csv") }
         }
         PwDialog.ImportInfo -> PwConfirmDialog(
             icon = HripsIcons.Download,
@@ -541,7 +541,7 @@ private fun PasswordsHome(
                 EmptyState(
                     HripsIcons.PasswordKey,
                     "Нет сохранённых паролей",
-                    "Когда вы войдёте на сайте, Hrips предложит сохранить пароль. Можно добавить его вручную или импортировать из файла другого браузера.",
+                    "Когда вы войдёте на сайте, Panda предложит сохранить пароль. Можно добавить его вручную или импортировать из файла другого браузера.",
                     Modifier.padding(top = 40.dp),
                 )
             }
@@ -742,7 +742,7 @@ private fun PasswordForm(vault: PasswordVault, existing: SavedLogin?, onClose: (
     ListPage(
         title = if (existing == null) "Новый пароль" else "Изменить пароль",
         onBack = { onClose(null) },
-        listModifier = Modifier.imePadding(),
+        modifier = Modifier.imePadding(),
     ) {
         item(key = "form") {
             Column(

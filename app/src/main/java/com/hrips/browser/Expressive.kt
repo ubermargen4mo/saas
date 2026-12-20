@@ -4,6 +4,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
@@ -11,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -20,6 +24,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,13 +32,16 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -99,6 +107,8 @@ fun EmptyState(icon: ImageVector, title: String, text: String, modifier: Modifie
     }
 }
 
+private val LocalDialogAction = compositionLocalOf { Color.Unspecified }
+
 @Composable
 fun HripsDialog(
     onDismissRequest: () -> Unit,
@@ -108,15 +118,45 @@ fun HripsDialog(
     dismissButton: (@Composable () -> Unit)? = null,
     icon: ImageVector? = null,
 ) {
+    val cs = MaterialTheme.colorScheme
+    val accent = if (icon == HripsIcons.Trash) destructiveInk(cs) else cs.primary
+    // Keep the platform's dialog semantics, scrolling body, IME resizing and action reflow.
     AlertDialog(
+        modifier = panelEdge(cs)?.let { Modifier.border(it, PanelShape) } ?: Modifier,
         onDismissRequest = onDismissRequest,
-        confirmButton = confirmButton,
-        dismissButton = dismissButton,
-        icon = icon?.let { i -> { ShapeBadge(i, 56.dp, entrance = true) } },
-        title = title,
+        confirmButton = {
+            DialogDepth()
+            Box(Modifier.background(accent.copy(alpha = 0.13f), CircleShape)) {
+                CompositionLocalProvider(LocalDialogAction provides accent, content = confirmButton)
+            }
+        },
+        dismissButton = dismissButton?.let { cancel ->
+            {
+                Box(Modifier.background(menuTint(cs), CircleShape)) {
+                    CompositionLocalProvider(LocalDialogAction provides cs.onSurface, content = cancel)
+                }
+            }
+        },
+        icon = if (title == null && icon != null) ({ Icon(icon, null, Modifier.size(26.dp), tint = accent) }) else null,
+        title = title?.let { label ->
+            {
+                Row(
+                    Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (icon != null) {
+                        Box(Modifier.size(42.dp).background(accent.copy(alpha = 0.12f), CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(icon, null, Modifier.size(22.dp), tint = accent)
+                        }
+                    }
+                    ProvideTextStyle(MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), content = label)
+                }
+            }
+        },
         text = text,
-        shape = HripsShapes.XL,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = PanelShape,
+        containerColor = panelFill(cs),
+        tonalElevation = 0.dp,
     )
 }
 
@@ -171,7 +211,9 @@ fun HripsTextButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    colors: ButtonColors = ButtonDefaults.textButtonColors(),
+    colors: ButtonColors = ButtonDefaults.textButtonColors(
+        contentColor = LocalDialogAction.current.takeIf { it != Color.Unspecified } ?: MaterialTheme.colorScheme.primary,
+    ),
     content: @Composable RowScope.() -> Unit,
 ) {
     TextButton(onClick = onClick, modifier = modifier, enabled = enabled, shapes = ButtonDefaults.shapes(), colors = colors, content = content)

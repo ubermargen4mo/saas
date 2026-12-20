@@ -36,6 +36,21 @@ class BrowserEngine(private val runtime: GeckoRuntime) {
         }
     }
 
+    // A speculative thumbnail must not send cookies, credentials, or the URL of the referring page.
+    // GeckoWebExecutor.fetch documents “one or more” flags, backed by independent bits (1, 2).
+    // GeckoView 162 declares an @IntDef without flag=true, so lint incorrectly rejects their union.
+    @android.annotation.SuppressLint("WrongConstant")
+    /**
+     * Without cookies, but with the page as referrer and following redirects: originals often sit behind a CDN
+     * redirect or refuse a request with no referrer (hotlink protection).
+     */
+    internal fun fetchPreview(url: String, referrer: String? = null) = executor.fetch(
+        WebRequest.Builder(url).header("Accept", "image/avif,image/webp,image/*;q=0.9,*/*;q=0.5").apply {
+            if (!referrer.isNullOrBlank()) referrer(referrer)
+        }.build(),
+        GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS,
+    )
+
     fun fetch(
         uri: String,
         referrer: String?,
@@ -48,6 +63,7 @@ class BrowserEngine(private val runtime: GeckoRuntime) {
             val request = WebRequest.Builder(uri).apply {
                 if (!referrer.isNullOrBlank()) referrer(referrer)
                 if (!range.isNullOrBlank()) {
+                    header("Accept-Encoding", "identity")
                     header("Range", range)
                     if (!ifRange.isNullOrBlank()) header("If-Range", ifRange)
                 }

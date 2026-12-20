@@ -8,15 +8,13 @@ object NetworkTuning {
 
     private val prefs: Map<String, Any> = mapOf(
         "network.http.http3.enable" to true,
-        "network.http.rcwn.enabled" to true,
+        // Не устраивать дублирующий запрос в гонке с дисковым кэшем на мобильном устройстве.
+        "network.http.rcwn.enabled" to false,
         "network.ssl_tokens_cache_enabled" to true,
         "network.early-hints.enabled" to true,
         "network.early-hints.preconnect.enabled" to true,
-        "network.http.speculative-parallel-limit" to 6,
-        "network.http.pacing.requests.enabled" to false,
-        "network.dnsCacheEntries" to 800,
-        "network.dnsCacheExpiration" to 300,
-        "network.dnsCacheExpirationGracePeriod" to 120,
+        "network.http.speculative-parallel-limit" to 3,
+        // Время жизни DNS и темп HTTP оставляем движку: сеть часто меняется (Wi-Fi ↔ LTE).
     )
 
     @androidx.annotation.OptIn(markerClass = [org.mozilla.geckoview.ExperimentalGeckoViewApi::class])

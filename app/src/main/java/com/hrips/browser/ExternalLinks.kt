@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -20,7 +21,7 @@ class ExternalLinks(private val context: Context, private val openInAppsMode: ()
         private set
 
     fun handle(uri: String, hasUserGesture: Boolean, fromUrl: String? = null): Boolean {
-        val scheme = Uri.parse(uri).scheme?.lowercase() ?: return false
+        val scheme = uri.toUri().scheme?.lowercase() ?: return false
         if (scheme == "http" || scheme == "https") return handleWeb(uri, hasUserGesture, fromUrl)
         if (scheme in WEB) return false
         if (!hasUserGesture) return true
@@ -41,9 +42,9 @@ class ExternalLinks(private val context: Context, private val openInAppsMode: ()
         if (!hasUserGesture || fromUrl.isNullOrBlank()) return false
         val mode = openInAppsMode()
         if (mode == MODE_NEVER) return false
-        val target = Uri.parse(uri)
+        val target = uri.toUri()
         val host = target.host?.lowercase() ?: return false
-        val fromHost = Uri.parse(fromUrl).host?.lowercase()
+        val fromHost = fromUrl.toUri().host?.lowercase()
         val app = PageActions.appFor(context, uri, loadIcon = false) ?: return false
         // Let an ordinary page link to a dedicated app route on the same site,
         // without intercepting every click on sites whose app claims the whole domain.
@@ -82,7 +83,7 @@ class ExternalLinks(private val context: Context, private val openInAppsMode: ()
     }
 
     private fun isSafeFallback(uri: String): Boolean = runCatching {
-        val u = Uri.parse(uri.trim())
+        val u = uri.trim().toUri()
         (u.scheme.equals("https", true) || u.scheme.equals("http", true)) && !u.host.isNullOrBlank()
     }.getOrDefault(false)
 
@@ -90,7 +91,7 @@ class ExternalLinks(private val context: Context, private val openInAppsMode: ()
         val i = if (uri.startsWith("intent:", ignoreCase = true)) {
             Intent.parseUri(uri, Intent.URI_INTENT_SCHEME)
         } else {
-            Intent(Intent.ACTION_VIEW, Uri.parse(uri))
+            Intent(Intent.ACTION_VIEW, uri.toUri())
         }
         i.addCategory(Intent.CATEGORY_BROWSABLE)
         i.component = null

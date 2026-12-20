@@ -9,6 +9,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -36,6 +37,8 @@ class KeepAliveService : Service() {
     private var title = ""
     private var isPrivate = false
     private var foreground = false
+    // Цветной знак справа в шторке. Маленький значок Android рисует только по маске прозрачности.
+    private var browserIcon: Icon? = null
     private var lastStartId = 0
     private val addActionRunnable = Runnable { if (foreground) notifySafely(build(withAction = true)) }
 
@@ -56,12 +59,14 @@ class KeepAliveService : Service() {
     }
 
     private fun hold(intent: Intent) {
-        title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         isPrivate = intent.getBooleanExtra(EXTRA_PRIVATE, false)
+        title = if (isPrivate) "" else intent.getStringExtra(EXTRA_TITLE).orEmpty().take(200)
         val minutes = intent.getIntExtra(EXTRA_MINUTES, 0).coerceAtLeast(0)
         holdUntil = if (minutes > 0) SystemClock.elapsedRealtime() + minutes * 60_000L else 0L
-        ensureChannel(this)
         try {
+            ensureChannel(this)
+            val preview = runCatching { AppIcons.current(this).preview }.getOrDefault(AppIcon.LIGHT.preview)
+            browserIcon = Icon.createWithResource(this, preview)
             // startForeground обязателен в ответ на startForegroundService, иначе система завершит приложение.
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(ID, build(withAction = false), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -87,10 +92,14 @@ class KeepAliveService : Service() {
         cancelExpiry()
         if (holdUntil == 0L) return
         val am = getSystemService(AlarmManager::class.java) ?: return
-        val listener = AlarmManager.OnAlarmListener {
-            AppLog.i(TAG, "время удержания страницы вышло")
-            PageKeepAlive.onExpired()
-            stopNow()
+        val listener = object : AlarmManager.OnAlarmListener {
+            override fun onAlarm() {
+                // AlarmManager мог уже отправить старое событие перед повторным сворачиванием.
+                if (alarm !== this || !foreground) return
+                AppLog.i(TAG, "время удержания страницы вышло")
+                PageKeepAlive.onExpired()
+                stopNow()
+            }
         }
         alarm = listener
         // Не будит устройство: по истечении срока сработает при ближайшем пробуждении. Часы ELAPSED_REALTIME, в отличие
@@ -126,18 +135,20 @@ class KeepAliveService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val text = if (holdUntil > 0L) {
+        val until = if (holdUntil > 0L) {
             val wallClock = System.currentTimeMillis() + (holdUntil - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-            "Страница не перезагрузится при возврате до ${DateFormat.getTimeFormat(this).format(Date(wallClock))}"
-        } else {
-            "Страница не перезагрузится, когда вы вернётесь"
-        }
+            DateFormat.getTimeFormat(this).format(Date(wallClock))
+        } else null
+        val text = if (until == null) "Вкладка в фоне" else "В памяти до $until"
+        val details = if (until == null) "Держим страницу в памяти до вашего возвращения"
+            else "Держим страницу в памяти до $until"
         val heading = if (isPrivate) "Приватная вкладка" else title.ifBlank { "Страница открыта" }
         val b = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_stat_keep_page)
+            .setSmallIcon(R.drawable.ic_stat_panda)
+            .setLargeIcon(browserIcon)
             .setContentTitle(heading)
             .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(details))
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -148,7 +159,7 @@ class KeepAliveService : Service() {
             .setVisibility(if (isPrivate) NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(
                 NotificationCompat.Builder(this, CHANNEL)
-                    .setSmallIcon(R.drawable.ic_stat_keep_page)
+                    .setSmallIcon(R.drawable.ic_stat_panda)
                     .setContentTitle("Страница открыта в фоне")
                     .build(),
             )

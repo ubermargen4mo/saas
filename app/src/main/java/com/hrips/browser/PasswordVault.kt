@@ -31,7 +31,7 @@ import org.mozilla.geckoview.Autocomplete
 import org.mozilla.geckoview.GeckoResult
 
 enum class PasswordMode(val id: String, val title: String) {
-    BUILTIN("builtin", "Hrips"),
+    BUILTIN("builtin", "Panda"),
     SYSTEM("system", "Системный менеджер"),
     OFF("off", "Выключен");
 

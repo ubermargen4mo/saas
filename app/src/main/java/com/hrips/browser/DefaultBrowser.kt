@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
@@ -13,7 +14,7 @@ object DefaultBrowser {
 
     fun isDefault(context: Context): Boolean {
         role(context)?.let { return it.isRoleHeld(RoleManager.ROLE_BROWSER) }
-        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
+        val probe = Intent(Intent.ACTION_VIEW, "https://example.com".toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
         val info = context.packageManager.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)
         return info?.activityInfo?.packageName == context.packageName
     }

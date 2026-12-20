@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -66,7 +67,7 @@ class Permissions(private val context: Context) {
     private val main = MainThread.handler
 
     private fun origin(uri: String?): String =
-        runCatching { Uri.parse(uri.orEmpty()).webOrigin() }.getOrNull() ?: uri.orEmpty()
+        runCatching { uri.orEmpty().toUri().webOrigin() }.getOrNull() ?: uri.orEmpty()
 
     val sites = SitePermissions(context)
 

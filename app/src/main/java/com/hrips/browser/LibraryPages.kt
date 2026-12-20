@@ -40,6 +40,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,9 +61,9 @@ import java.util.Date
 internal fun ListPage(
     title: String,
     onBack: () -> Unit,
+    modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {},
     header: (@Composable () -> Unit)? = null,
-    listModifier: Modifier = Modifier,
     side: (@Composable () -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
     content: LazyListScope.() -> Unit,
@@ -87,7 +88,7 @@ internal fun ListPage(
                     Box(Modifier.fillMaxWidth().padding(horizontal = HripsLayout.PageGutter), contentAlignment = Alignment.TopCenter) { it() }
                 }
                 LazyColumn(
-                    Modifier.weight(1f).fillMaxWidth().then(listModifier),
+                    Modifier.weight(1f).fillMaxWidth().then(modifier),
                     contentPadding = PaddingValues(start = HripsLayout.PageGutter, end = HripsLayout.PageGutter, bottom = 32.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -161,7 +162,7 @@ private fun EntryRow(e: Entry, shape: RoundedCornerShape, showTime: Boolean, onO
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Favicon(e.url, 40.dp, fill = true, shape = CircleShape) {
+                Favicon(e.url, 40.dp, fill = true, shape = CircleShape, network = false) {
                     SiteTile(e.url, e.title.ifBlank { siteKey(e.url) ?: "?" }, 40.dp, shape = CircleShape)
                 }
                 Column(Modifier.weight(1f)) {
@@ -298,7 +299,7 @@ fun HistoryScreen(store: Store, onOpen: (String) -> Unit, onBack: () -> Unit) {
     var visits by remember(db, query, selectedDay) { mutableStateOf<List<Visit>>(emptyList()) }
     var loading by remember(db, query, selectedDay, revision) { mutableStateOf(true) }
     var failed by remember(db, query, selectedDay, revision) { mutableStateOf(false) }
-    var retry by remember { mutableStateOf(0) }
+    var retry by remember { mutableIntStateOf(0) }
     val today = startOfDay(System.currentTimeMillis())
 
     LaunchedEffect(query, selectedDay) { listState.scrollToItem(0) }
@@ -440,7 +441,7 @@ fun BookmarksScreen(store: Store, onOpen: (String) -> Unit, onBack: () -> Unit) 
                 IconButton(onClick = { importLauncher.launch(arrayOf("text/html", "*/*")) }) {
                     Icon(HripsIcons.Download, contentDescription = "Импорт закладок")
                 }
-                IconButton(enabled = all.isNotEmpty(), onClick = { exportLauncher.launch("hrips-bookmarks.html") }) {
+                IconButton(enabled = all.isNotEmpty(), onClick = { exportLauncher.launch("panda-bookmarks.html") }) {
                     Icon(HripsIcons.Share, contentDescription = "Экспорт закладок")
                 }
             }

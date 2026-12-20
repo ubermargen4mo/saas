@@ -1,48 +1,32 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.content.Context
-import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.webkit.MimeTypeMap
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.toMutableStateList
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -411,7 +395,7 @@ class Prompts(private val context: Context) {
             AppLog.i("Prompt", "onAuthPrompt")
             val opts = prompt.authOptions
             val onlyPassword = (opts.flags and PromptDelegate.AuthPrompt.AuthOptions.Flags.ONLY_PASSWORD) != 0
-            val host = opts.uri?.let { Uri.parse(it).host }.orEmpty()
+            val host = opts.uri?.let { it.toUri().host }.orEmpty()
             return ask(session, prompt) { result ->
                 PromptRequest.Auth(
                     prompt.title.orEmpty().ifBlank { "Вход" },
@@ -545,8 +529,6 @@ class Prompts(private val context: Context) {
     }
 }
 
-private fun titleOrNull(title: String): (@Composable () -> Unit)? = if (title.isBlank()) null else ({ Text(title) })
-
 @Composable
 private fun ActionButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     HripsTextButton(onClick = onClick, enabled = enabled) { Text(text) }
@@ -563,15 +545,17 @@ fun PromptHost(prompts: Prompts, current: GeckoSession?) {
     key(req) {
         when (req) {
             is PromptRequest.Alert -> HripsDialog(
+                icon = HripsIcons.Info,
                 onDismissRequest = { prompts.resolve(req) { req.onClose() } },
-                title = titleOrNull(req.title),
+                title = { Text(req.title.ifBlank { "Сообщение сайта" }) },
                 text = { ScrollableText(req.message) },
                 confirmButton = { ActionButton("OK") { prompts.resolve(req) { req.onClose() } } },
             )
 
             is PromptRequest.Confirm -> HripsDialog(
+                icon = HripsIcons.Alert,
                 onDismissRequest = { prompts.resolve(req) { req.onAnswer(false) } },
-                title = titleOrNull(req.title),
+                title = { Text(req.title.ifBlank { "Сайт просит подтвердить" }) },
                 text = { ScrollableText(req.message) },
                 confirmButton = { ActionButton("OK") { prompts.resolve(req) { req.onAnswer(true) } } },
                 dismissButton = { ActionButton("Отмена") { prompts.resolve(req) { req.onAnswer(false) } } },
@@ -580,8 +564,9 @@ fun PromptHost(prompts: Prompts, current: GeckoSession?) {
             is PromptRequest.Input -> {
                 var text by remember(req) { mutableStateOf(req.initial) }
                 HripsDialog(
+                    icon = HripsIcons.Pencil,
                     onDismissRequest = { prompts.resolve(req) { req.onAnswer(null) } },
-                    title = titleOrNull(req.title),
+                    title = { Text(req.title.ifBlank { "Сайт просит ввести текст" }) },
                     text = {
                         Column {
                             if (req.message.isNotBlank()) {
@@ -595,55 +580,8 @@ fun PromptHost(prompts: Prompts, current: GeckoSession?) {
                 )
             }
 
-            is PromptRequest.Pick -> {
-                val selected = remember(req) { req.items.filter { it.selected }.map { it.id }.toMutableStateList() }
-                HripsDialog(
-                    onDismissRequest = { prompts.resolve(req) { req.onAnswer(null) } },
-                    title = titleOrNull(req.title),
-                    text = {
-                        Column(Modifier.verticalScroll(rememberScrollState())) {
-                            req.items.forEach { item ->
-                                if (item.header) {
-                                    Text(
-                                        item.label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                                    )
-                                } else {
-                                    val checked = item.id in selected
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .clickable(enabled = item.enabled) {
-                                                if (req.multiple) {
-                                                    if (checked) selected.remove(item.id) else selected.add(item.id)
-                                                } else {
-                                                    prompts.resolve(req) { req.onAnswer(listOf(item.id)) }
-                                                }
-                                            }
-                                            .padding(vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        if (req.multiple) {
-                                            Checkbox(checked = checked, onCheckedChange = null, enabled = item.enabled)
-                                        } else {
-                                            RadioButton(selected = checked, onClick = null, enabled = item.enabled)
-                                        }
-                                        Spacer(Modifier.width(12.dp))
-                                        Text(item.label, style = MaterialTheme.typography.bodyLarge)
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        if (req.multiple) {
-                            ActionButton("OK") { prompts.resolve(req) { req.onAnswer(selected.toList()) } }
-                        }
-                    },
-                    dismissButton = { ActionButton("Отмена") { prompts.resolve(req) { req.onAnswer(null) } } },
-                )
+            is PromptRequest.Pick -> PickPanel(req.title, req.items, req.multiple) { ids ->
+                prompts.resolve(req) { req.onAnswer(ids) }
             }
 
             is PromptRequest.Auth -> AuthDialog(req, prompts)
@@ -684,66 +622,9 @@ private fun AuthDialog(req: PromptRequest.Auth, prompts: Prompts) {
     )
 }
 
-private val defaultColors = listOf(
-    "#f44336", "#e91e63", "#9c27b0", "#3f51b5", "#2196f3", "#009688",
-    "#4caf50", "#ffeb3b", "#ff9800", "#795548", "#607d8b", "#000000", "#ffffff",
-)
-
-private fun parseColorOrNull(value: String): Int? = runCatching { AndroidColor.parseColor(value) }.getOrNull()
-
 @Composable
 private fun ColorDialog(req: PromptRequest.ColorPick, prompts: Prompts) {
-    var hex by remember(req) { mutableStateOf(req.initial) }
-    val parsed = remember(hex) { parseColorOrNull(hex) }
-    val presets = req.presets.ifEmpty { defaultColors }
-    HripsDialog(
-        onDismissRequest = { prompts.resolve(req) { req.onAnswer(null) } },
-        title = { Text("Выберите цвет") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                presets.chunked(6).forEach { line ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        line.forEach { c ->
-                            val p = parseColorOrNull(c)
-                            if (p != null) {
-                                val active = c.equals(hex, ignoreCase = true)
-                                Box(
-                                    Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(p))
-                                        .border(
-                                            if (active) 3.dp else 1.dp,
-                                            if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                            CircleShape,
-                                        )
-                                        .clickable { hex = c },
-                                )
-                            }
-                        }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(if (parsed != null) Color(parsed) else Color.Transparent)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    HripsField(hex, { hex = it }, label = { Text("Код цвета") }, singleLine = true)
-                }
-            }
-        },
-        confirmButton = {
-            ActionButton("OK", enabled = parsed != null) {
-                val rgb = (parsed ?: 0) and 0xFFFFFF
-                prompts.resolve(req) { req.onAnswer(String.format(Locale.ROOT, "#%06x", rgb)) }
-            }
-        },
-        dismissButton = { ActionButton("Отмена") { prompts.resolve(req) { req.onAnswer(null) } } },
-    )
+    ColorPanel(req.initial, req.presets) { answer -> prompts.resolve(req) { req.onAnswer(answer) } }
 }
 
 private fun weekDate(m: MatchResult): LocalDate =

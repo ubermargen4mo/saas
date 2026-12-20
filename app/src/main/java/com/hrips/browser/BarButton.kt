@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -35,9 +36,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.shape.CircleShape
 import kotlinx.coroutines.delay
 
 internal class PillPress {
@@ -86,6 +87,7 @@ fun BarButton(
     onLongClick: (() -> Unit)? = null,
     wrap: Boolean = false,
     inert: Boolean = false,
+    longClickLabel: String? = null,
     content: @Composable () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
@@ -114,13 +116,14 @@ fun BarButton(
             .then(if (inert) Modifier else Modifier.hoverable(source).pointerHoverIcon(PointerIcon.Hand))
             .secondaryClick(enabled = !inert && onLongClick != null) { onLongClick?.invoke() }
             .then(
-                if (inert) Modifier else Modifier.combinedClickable(
+                if (inert) Modifier.clearAndSetSemantics { } else Modifier.combinedClickable(
                     interactionSource = source,
                     indication = null,
                     enabled = enabled || onLongClick != null,
                     role = Role.Button,
                     onClick = { if (enabled) onClick() },
                     onLongClick = onLongClick,
+                    onLongClickLabel = longClickLabel,
                 ),
             ),
         contentAlignment = Alignment.Center,

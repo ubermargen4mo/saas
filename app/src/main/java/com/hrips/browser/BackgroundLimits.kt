@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -26,7 +27,7 @@ internal object BackgroundLimits {
      */
     @SuppressLint("BatteryLife")
     fun open(context: Context): Boolean {
-        val pkg = Uri.parse("package:" + context.packageName)
+        val pkg = ("package:" + context.packageName).toUri()
         val candidates = listOf(
             Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg),
             Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),

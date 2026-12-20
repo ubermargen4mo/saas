@@ -132,7 +132,7 @@ class MediaService : Service() {
         )
         val playing = now?.playing == true
         val b = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.ic_stat_panda)
             .setContentTitle(now?.title ?: "Воспроизведение")
             .setContentText(now?.subtitle)
             .setLargeIcon(now?.artwork)

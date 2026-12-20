@@ -1,5 +1,8 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -54,12 +57,12 @@ object PageImages {
     private fun cacheFile(c: Context, url: String, ext: String) = File(dir(c), "${sha1Hex(url)}.$ext")
 
     fun eligible(url: String): Boolean {
-        val u = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val u = runCatching { url.toUri() }.getOrNull() ?: return false
         val scheme = u.scheme?.lowercase()
         if (scheme != "http" && scheme != "https") return false
         val host = u.host ?: return false
         if (u.userInfo != null) return false
-        val searchHost = runCatching { Uri.parse(SearchEngines.current.template).host }.getOrNull()
+        val searchHost = runCatching { SearchEngines.current.template.toUri().host }.getOrNull()
         if (searchHost != null && host.equals(searchHost, ignoreCase = true) && !u.query.isNullOrEmpty()) return false
         return true
     }
@@ -257,9 +260,9 @@ object PageImages {
             ?: return null
         val scale = minOf(1f, width / src.width.toFloat(), maxHeight / src.height.toFloat())
         val scaled = if (scale < 0.999f) {
-            Bitmap.createScaledBitmap(src, (src.width * scale).toInt().coerceAtLeast(1), (src.height * scale).toInt().coerceAtLeast(1), true)
+            src.scale((src.width * scale).toInt().coerceAtLeast(1), (src.height * scale).toInt().coerceAtLeast(1), true)
         } else src
-        val flat = Bitmap.createBitmap(scaled.width, scaled.height, Bitmap.Config.RGB_565)
+        val flat = createBitmap(scaled.width, scaled.height, Bitmap.Config.RGB_565)
         Canvas(flat).apply {
             drawColor(Color.WHITE)
             drawBitmap(scaled, 0f, 0f, null)

@@ -5,7 +5,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.provider.Settings
 import android.view.KeyEvent
@@ -35,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -47,16 +47,18 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
+import androidx.core.graphics.drawable.toDrawable
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import org.mozilla.geckoview.GeckoView
-import kotlin.math.abs
 
 internal fun Tab.label() = when {
     home && isPrivate -> "Приватная вкладка"
@@ -74,8 +76,8 @@ fun BrowserScreen(browser: Browser) {
         if (showTabs) Snapshot.withoutReadObservation { browser.current } else null
     }
     val tab = pinnedTab ?: browser.current
-    var pullPx by remember { mutableFloatStateOf(0f) }
-    var pullRefreshing by remember { mutableStateOf(false) }
+    var pullPx by remember(tab) { mutableFloatStateOf(0f) }
+    var pullRefreshing by remember(tab) { mutableStateOf(false) }
     val density = LocalDensity.current
     val pullThresholdPx = with(density) { 110.dp.toPx() }
     LaunchedEffect(pullRefreshing, tab) {
@@ -92,7 +94,9 @@ fun BrowserScreen(browser: Browser) {
     val app = appContext as HripsApp
     val activity = context as? Activity
     val wide = isWideWindow()
-    val ctxTabs = browser.contextTabs(browser.current).size
+    // Один снимок на переключение группы или изменение списка, а не 3–6 фильтраций на каждый кадр.
+    val contextTabs by remember(browser, tab) { androidx.compose.runtime.derivedStateOf { browser.contextTabs(tab) } }
+    val ctxTabs = contextTabs.size
     val tabsRule = when (store.tabsShow) {
         TABS_ALWAYS -> true
         TABS_MORE_THAN_TWO -> ctxTabs > 1
@@ -119,17 +123,33 @@ fun BrowserScreen(browser: Browser) {
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) ImageSearch.start(appContext, uri, SearchEngines.current, tab) { browser.tabs.contains(tab) }
     }
-    val downloadsRequested = browser.downloads.pageRequested
-    LaunchedEffect(downloadsRequested) {
-        if (downloadsRequested) {
-            showTabs = false; showSearch = false; showSettings = false; showTools = false; showPageOptions = false
-            showReaderSheet = false; showQrScan = false; showHistory = false; showBookmarks = false; showExtManager = false
-            showDownloads = true
-            browser.downloads.pageRequested = false
-        }
-    }
     var findOpen by remember { mutableStateOf(false) }
     var oneOff by remember { mutableStateOf<SearchEngine?>(null) }
+    val destination = browser.requestedDestination
+    LaunchedEffect(destination) {
+        // Переход по внешней ссылке или уведомлению не должен остаться под переключателем,
+        // даже если он закрепил старую вкладку. Обычный возврат в приложение ничего не закрывает.
+        if (destination == null || destination != browser.requestedDestination) return@LaunchedEffect
+        showTabs = false
+        showSearch = false
+        showSettings = false
+        showTools = false
+        showPageOptions = false
+        showReaderSheet = false
+        showQrScan = false
+        showPageQr = false
+        showPageSecurity = false
+        showSitePerms = false
+        showPasswords = false
+        showHistory = false
+        showBookmarks = false
+        showExtManager = false
+        findOpen = false
+        oneOff = null
+        browser.contextMenu = null
+        showDownloads = destination == BrowserDestination.DOWNLOADS
+        browser.requestedDestination = null
+    }
     val parsed = remember(tab.url, tab.home) { if (tab.home) null else parseSearch(tab.url) }
     val shownEngine = parsed?.first ?: oneOff ?: SearchEngines.current
     val pickEngine: (SearchEngine) -> Unit = { e ->
@@ -139,7 +159,7 @@ fun BrowserScreen(browser: Browser) {
     val searchByImage: () -> Unit = { pickImage.launch(imageRequest) }
     val openPageMenu: () -> Unit = { if (tab.readerActive) showReaderSheet = true else showPageOptions = true }
     val closeCurrentTab: () -> Unit = { browser.closeTab(browser.currentIndex) }
-    val tabIndex = browser.contextTabs(tab).indexOfFirst { it.id == tab.id }.coerceAtLeast(0)
+    val tabIndex = remember(contextTabs, tab) { contextTabs.indexOf(tab).coerceAtLeast(0) }
 
     val copyAddress: () -> Unit = {
         val copied = runCatching {
@@ -181,9 +201,8 @@ fun BrowserScreen(browser: Browser) {
     BackHandler(enabled = canReturnToPage || tab.canGoBack || tab.hasReturn || opener != null || tab.fromApp) { goBack() }
     BackHandler(enabled = tab.readerActive) { tab.closeReader() }
 
-    DisposableEffect(tab.id) {
-        tab.ensureLoaded()
-        browser.setTabActive(tab, true, true)
+    DisposableEffect(tab) {
+        if (browser.isAppVisible) browser.setTabActive(tab, true, true)
         onDispose { browser.setTabActive(tab, false, false) }
     }
 
@@ -207,19 +226,10 @@ fun BrowserScreen(browser: Browser) {
     BackHandler(enabled = fs) { if (tab.fullscreen) tab.exitFullscreen() else immersive = false }
 
     val priv = tab.isPrivate
-    val systemDark = isAppDark()
     LaunchedEffect(priv, store.allowPrivateShots) {
         val w = activity?.window ?: return@LaunchedEffect
         if (priv && !store.allowPrivateShots) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else w.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    }
-    val themed = tab.themeColor.takeIf { wide && !tab.home && !priv && !tab.errorPage }
-    LaunchedEffect(themed, priv, systemDark) {
-        val w = activity?.window ?: return@LaunchedEffect
-        val c = WindowCompat.getInsetsController(w, w.decorView)
-        val light = !priv && !systemDark
-        c.isAppearanceLightStatusBars = if (themed != null) themed.luminance() > 0.5f else light
-        c.isAppearanceLightNavigationBars = light
     }
 
     val viewRef = remember { arrayOfNulls<GeckoView>(1) }
@@ -230,15 +240,13 @@ fun BrowserScreen(browser: Browser) {
         TabThumbs.prefetch(appContext, around.take(12).map { it.second.id }, small = true)
         val center = browser.currentIndex
         TabThumbs.prefetch(appContext, around.filter { abs(it.first - center) <= 1 }.map { it.second.id }, small = false)
-        val open = {
-            tabsFade = !wide && tab.thumbnail != null && !tab.home
-            showTabs = true
+        // Захват кадра не блокирует переход. При опоздании он обновит только карточку,
+        // а не откроет переключатель второй раз после «Назад».
+        if (!tab.home && !TabThumbs.isFresh(tab.id)) {
+            captureThumbnail(activity, viewRef[0], tab, allowPixelCopy = false, timeoutMs = 600) { }
         }
-        if (tab.home || TabThumbs.isFresh(tab.id)) {
-            open()
-        } else {
-            captureThumbnail(activity, viewRef[0], tab, allowPixelCopy = false, timeoutMs = 600) { open() }
-        }
+        tabsFade = !wide && tab.thumbnail != null && !tab.home
+        showTabs = true
     }
     val openSearch: () -> Unit = {
         if (!tab.home && !TabThumbs.isFresh(tab.id)) captureThumbnail(activity, viewRef[0], tab, allowPixelCopy = false) { }
@@ -255,10 +263,7 @@ fun BrowserScreen(browser: Browser) {
         }
     }
     val swipeTab: (Int) -> Unit = { d ->
-        val inContext = browser.contextTabs(tab).map { it.id }.toSet()
-        var i = browser.currentIndex + d
-        while (i in browser.tabs.indices && browser.tabs[i].id !in inContext) i += d
-        browser.tabs.getOrNull(i)?.let { pickTab(it) }
+        contextTabs.getOrNull(tabIndex + d)?.let(pickTab)
     }
 
     LaunchedEffect(tab, tab.url, tab.home) {
@@ -271,7 +276,9 @@ fun BrowserScreen(browser: Browser) {
                 // не чаще раза в AUTO_CAPTURE_GAP_MS; при открытии вкладок свежий снимок всё равно делается отдельно.
                 val since = TabThumbs.capturedAgoMs(tab.id) ?: Long.MAX_VALUE
                 delay(maxOf(700L, AUTO_CAPTURE_GAP_MS - since))
-                if (!tab.loading && !overlaysOpen && browser.isAppVisible) captureThumbnail(activity, viewRef[0], tab) { }
+                if (!tab.loading && !overlaysOpen && browser.isAppVisible && !TabThumbs.isFresh(tab.id)) {
+                    captureThumbnail(activity, viewRef[0], tab) { }
+                }
             }
     }
 
@@ -289,9 +296,12 @@ fun BrowserScreen(browser: Browser) {
     }
 
     val findPhone = findOpen && !wide && !tab.home && !fs
-    val collapsed = !wide && !tab.home && (tab.chromeHidden || findPhone) && !showTools && !showPageOptions && !showReaderSheet
+    val keepBar = store.glass.enabled && store.glass.keepExpanded
+    val compact = tab.chromeHidden && (!keepBar || tab.chromePinned)
+    val collapsed = !wide && !tab.home && (compact || findPhone) && !showTools && !showPageOptions && !showReaderSheet
+    val findLiftTarget = if (findPhone) HripsLayout.FindCircle + HripsLayout.FindGap * 2 - HripsLayout.BarGap else 0.dp
     val findLift by animateDpAsState(
-        if (findPhone) HripsLayout.FindCircle + HripsLayout.FindGap * 2 - HripsLayout.BarGap else 0.dp,
+        findLiftTarget,
         HripsMotion.barCollapse(),
         label = "findLift",
     )
@@ -300,9 +310,12 @@ fun BrowserScreen(browser: Browser) {
         tab.expandChrome()
     }
 
+    val homeArt = app.wallpaper.current()
+    val glass = rememberBarGlass(if (fs || wide) null else store.glass)
     val pageClip = remember { IntArray(1) }
+    val barTargetDp = if (collapsed) HripsLayout.BarCompactHeight else HripsLayout.BarHeight
     val barClipDp = animateDpAsState(
-        if (collapsed) HripsLayout.BarCompactHeight else HripsLayout.BarHeight,
+        barTargetDp,
         HripsMotion.barCollapse(),
         label = "pageClip",
     )
@@ -311,9 +324,18 @@ fun BrowserScreen(browser: Browser) {
     val imeInsets = WindowInsets.ime
     val clipActive = !fs && !wide && !tab.home && (!imeShown || findPhone)
     val bottomBase = { if (findPhone) maxOf(imeInsets.getBottom(density), navBottomPx) else if (imeShown) 0 else navBottomPx }
-    LaunchedEffect(clipActive, navBottomPx, density, tab.session, imeShown, findPhone) {
+    val clipPx = { h: Dp -> if (clipActive) bottomBase() + with(density) { (HripsLayout.BarGap + h + 6.dp).roundToPx() } else 0 }
+    // The page script lifts the site's own bottom bars with a CSS transition and re-measures at most every 250 ms,
+    // so it only needs where the bar ends up. Sending every animation frame crossed into the content process
+    // ~20 times per collapse and made its first pass measure a half-way inset.
+    LaunchedEffect(clipActive, navBottomPx, density, tab.session, imeShown, findPhone, glass != null, barTargetDp) {
+        ThemeColor.setInset(tab.sessionIfCreated, clipPx(barTargetDp + findLiftTarget) / density.density, glass != null)
+    }
+    // Gecko's fixed-bottom offset is a cheap compositor call and has to follow the bar frame by frame.
+    LaunchedEffect(clipActive, navBottomPx, density, tab.session, imeShown, findPhone, glass != null) {
         snapshotFlow { barClipDp.value + findLift }.collectLatest { h ->
-            val px = if (clipActive) bottomBase() + with(density) { (HripsLayout.BarGap + h + 6.dp).roundToPx() } else 0
+            val px = clipPx(h)
+            if (pageClip[0] == px) return@collectLatest
             pageClip[0] = px
             runCatching { viewRef[0]?.setVerticalClipping(px) }
         }
@@ -350,7 +372,7 @@ fun BrowserScreen(browser: Browser) {
             ctrl && (k == KeyEvent.KEYCODE_TAB || k == KeyEvent.KEYCODE_PAGE_DOWN || k == KeyEvent.KEYCODE_PAGE_UP) ->
                 swipeTab(if (k == KeyEvent.KEYCODE_PAGE_UP || (k == KeyEvent.KEYCODE_TAB && shift)) -1 else 1)
             ctrl && k in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
-                val list = browser.contextTabs(tab)
+                val list = contextTabs
                 val n = k - KeyEvent.KEYCODE_1
                 (if (n == 8) list.lastOrNull() else list.getOrNull(n))?.let { pickTab(it) }
             }
@@ -379,8 +401,14 @@ fun BrowserScreen(browser: Browser) {
     }
     val statusColor = MaterialTheme.colorScheme.surface
     val siteColor = if (wide && !tab.home && !tab.isPrivate && !tab.errorPage) tab.themeColor else null
-    LaunchedEffect(statusColor) {
-        activity?.window?.setBackgroundDrawable(ColorDrawable(statusColor.toArgb()))
+    val topColor = if (!wide || overlayOpen || fs || !store.firstRunDone) statusColor else siteColor ?: statusColor
+    LaunchedEffect(activity, statusColor, topColor, fs) {
+        val window = activity?.window ?: return@LaunchedEffect
+        window.setBackgroundDrawable(statusColor.toArgb().toDrawable())
+        // На фоне L≈0.18 контраст чёрного и белого равен, не L=0.5.
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = topColor.luminance() > 0.179f
+        controller.isAppearanceLightNavigationBars = statusColor.luminance() > 0.179f
     }
 
     val origins = remember { OriginTracker() }
@@ -429,7 +457,7 @@ fun BrowserScreen(browser: Browser) {
                     TabQuickList(
                         visible = quickTabs,
                         onDismiss = { quickTabs = false },
-                        tabs = { browser.contextTabs(tab) },
+                        tabs = { contextTabs },
                         current = tab,
                         onPick = pickTab,
                         below = true,
@@ -539,7 +567,7 @@ fun BrowserScreen(browser: Browser) {
                 exit = fadeOut() + shrinkHorizontally(),
             ) { VerticalTabs(browser) }
         }
-        Box(Modifier.weight(1f).fillMaxHeight()) {
+        Box(Modifier.weight(1f).fillMaxHeight().glassSource(glass)) {
             if (tab.home && tab.isPrivate) key("private-start") { FadeInBox {
                 PrivateStartPage(
                     privateCount = browser.privateCount,
@@ -551,12 +579,15 @@ fun BrowserScreen(browser: Browser) {
                     showSearch = false,
                 )
             } } else if (tab.home) key("start") { FadeInBox {
-                StartPage(store = store, wallpaper = app.wallpaper.image, onOpen = { tab.load(it) }, onSearch = openSearch, onScanQr = { showQrScan = true }, onSearchImage = searchByImage, engine = if (wide) null else shownEngine, onPickEngine = pickEngine, showSearch = false)
+                StartPage(store = store, wallpaper = homeArt, onOpen = { tab.load(it) }, onSearch = openSearch, onScanQr = { showQrScan = true }, onSearchImage = searchByImage, engine = if (wide) null else shownEngine, onPickEngine = pickEngine, showSearch = false)
             } } else {
                 AndroidView(
-                    modifier = Modifier.fillMaxSize(),
+                    // Own layer: with glass the page is a TextureView, and each of its frames invalidates the layer that
+                    // holds the AndroidView. Without this that was the enclosing screen, redrawn on the UI thread per frame.
+                    modifier = Modifier.fillMaxSize().graphicsLayer(),
                     factory = { ctx -> HripsGeckoView(ctx).also { viewRef[0] = it } },
                     update = {
+                        it.useGlassBackend(glass?.scene != null)
                         it.incognito = tab.isPrivate
                         it.onSearchText = { text ->
                             browser.newTab(SearchEngines.current.template + Uri.encode(text), incognito = tab.isPrivate)
@@ -588,8 +619,8 @@ fun BrowserScreen(browser: Browser) {
         if (wide && !fs) Spacer(Modifier.windowInsetsPadding(navInsets))
     }
 
-    val onYoutube = remember(tab.url) { runCatching { Uri.parse(tab.url).host?.lowercase() }.getOrNull() == "m.youtube.com" }
-    val stubOn = clipActive && !tab.errorPage && onYoutube
+    val onYoutube = remember(tab.url) { runCatching { tab.url.toUri().host?.lowercase() }.getOrNull() == "m.youtube.com" }
+    val stubOn = glass == null && clipActive && !tab.errorPage && onYoutube
     val stubAlpha by animateFloatAsState(if (stubOn) 1f else 0f, tween(HripsMotion.ChromeMs), label = "pageStub")
     if (!fs && !wide && !tab.home) {
         Box(
@@ -617,14 +648,15 @@ fun BrowserScreen(browser: Browser) {
         key(tab.id) { FindBottomBar(tab, onClose = { findOpen = false }) }
     }
 
-    if (!fs && !wide) {
+    if (!fs && !wide) SiteBarTheme(if (!tab.home && !tab.errorPage && !tab.isPrivate) tab.bottomColor ?: tab.themeColor else null, glass = glass != null) {
         BottomBar(
             tab = tab,
+            glass = glass,
             browser = browser,
             shown = barText,
             collapsed = collapsed,
             backEnabled = backEnabled,
-            tabCount = browser.contextTabs(tab).size,
+            tabCount = ctxTabs,
             tabIndex = tabIndex,
             engine = shownEngine,
             onPickEngine = pickEngine,
@@ -645,7 +677,7 @@ fun BrowserScreen(browser: Browser) {
             onPasteGo = pasteAndGo,
             onCloseTab = closeCurrentTab,
             onCloseAll = browser::closeAllTabs,
-            quickTabs = { browser.contextTabs(tab) },
+            quickTabs = { contextTabs },
             onPickTab = pickTab,
             onSwipeSide = swipeTab,
             modifier = Modifier
@@ -791,7 +823,13 @@ fun BrowserScreen(browser: Browser) {
     }
     }
 
-    browser.contextMenu?.let { info -> ContextMenuSheet(info, browser) { browser.contextMenu = null } }
+    browser.contextMenu?.let { info ->
+        if (info.tabId == null || (info.tabId == tab.id && info.document == tab.url)) {
+            key(info) { ContextMenuSheet(info, browser) { browser.contextMenu = null } }
+        } else {
+            LaunchedEffect(info) { if (browser.contextMenu === info) browser.contextMenu = null }
+        }
+    }
 
     PromptHost(browser.prompts, tab.session)
     Box(Modifier.fillMaxSize()) { LoginSuggestBar(browser.prompts, tab.session, Modifier.align(Alignment.BottomCenter)) }
@@ -876,7 +914,7 @@ private fun PermissionDialog(permissions: Permissions, req: PermissionRequest) {
 
 fun openAutofillSettings(context: Context) {
     val intents = listOf(
-        Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).setData(Uri.parse("package:")),
+        Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).setData("package:".toUri()),
         Intent(Settings.ACTION_SETTINGS),
     )
     if (intents.none { runCatching { context.startActivity(it) }.isSuccess }) {

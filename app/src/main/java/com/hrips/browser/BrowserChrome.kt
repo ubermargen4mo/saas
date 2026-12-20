@@ -253,8 +253,11 @@ private fun Browser.closeById(id: String) {
     tabs.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { closeTab(it) }
 }
 
-internal fun Browser.contextTabs(of: Tab): List<Tab> =
-    tabs.filter { it.isPrivate == of.isPrivate && (of.isPrivate || store.groupOf(it.id) == store.groupOf(of.id)) }
+internal fun Browser.contextTabs(of: Tab): List<Tab> {
+    if (of.isPrivate) return tabs.filter { it.isPrivate }
+    val group = store.groupOf(of.id)
+    return tabs.filter { !it.isPrivate && store.groupOf(it.id) == group }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -649,7 +652,7 @@ internal fun SiteHeaderTheme(site: Color?, content: @Composable () -> Unit) {
     }
     val cs = MaterialTheme.colorScheme
     val bg by animateColorAsState(site, tween(250), label = "siteHeaderBg")
-    val dark = bg.luminance() < 0.5f
+    val dark = bg.luminance() <= 0.179f
     val fg = siteInk(bg, dark)
     val scheme = cs.copy(
         surface = bg,

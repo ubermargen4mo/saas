@@ -1,5 +1,8 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -46,7 +49,7 @@ object PageActions {
     class AppTarget(val url: String, val packageName: String, val label: String, val icon: Drawable?)
 
     private fun webIntent(url: String): Intent? {
-        val uri = Uri.parse(url)
+        val uri = url.toUri()
         if ((!uri.scheme.equals("https", true) && !uri.scheme.equals("http", true)) || uri.host.isNullOrBlank()) return null
         return Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
     }
@@ -232,19 +235,19 @@ object PageActions {
 
     private fun pinShortcut(context: Context, url: String, label: String, host: String, favicon: Bitmap?) {
         val palette = intArrayOf(0xFF5B4BB5.toInt(), 0xFF00796B.toInt(), 0xFFC2410C.toInt(), 0xFF1D4ED8.toInt(), 0xFFA21CAF.toInt(), 0xFF4D7C0F.toInt())
-        val bmp = Bitmap.createBitmap(216, 216, Bitmap.Config.ARGB_8888)
+        val bmp = createBitmap(216, 216, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         if (favicon != null) {
             c.drawColor(Color.WHITE)
             val src = if (favicon.config == Bitmap.Config.HARDWARE) favicon.copy(Bitmap.Config.ARGB_8888, false) else favicon
-            val scaled = Bitmap.createScaledBitmap(src, 120, 120, true)
+            val scaled = src.scale(120, 120, true)
             c.drawBitmap(scaled, 48f, 48f, Paint(Paint.FILTER_BITMAP_FLAG))
         } else {
             c.drawColor(palette[Math.floorMod(host.hashCode(), palette.size)])
             val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 100f; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
             c.drawText(host.first().uppercase(), 108f, 108f - (p.descent() + p.ascent()) / 2, p)
         }
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setClass(context, MainActivity::class.java)
+        val intent = Intent(Intent.ACTION_VIEW, url.toUri()).setClass(context, MainActivity::class.java)
         val info = ShortcutInfoCompat.Builder(context, "site-" + url.hashCode())
             .setShortLabel(label)
             .setIcon(IconCompat.createWithAdaptiveBitmap(bmp))
@@ -280,13 +283,13 @@ object PageActions {
         try {
             val loc = IntArray(2)
             view.getLocationInWindow(loc)
-            val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            val bmp = createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             val rect = Rect(loc[0], loc[1], loc[0] + view.width, loc[1] + view.height)
             PixelCopy.request(activity.window, rect, bmp, { result ->
                 if (result != PixelCopy.SUCCESS) {
                     downloads.toast("Не удалось сделать снимок"); return@request
                 }
-                val name = "hrips-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".png"
+                val name = "panda-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".png"
                 downloads.saveStream(name, "image/png", tab.isPrivate) {
                     val out = ByteArrayOutputStream()
                     bmp.compress(Bitmap.CompressFormat.PNG, 100, out)

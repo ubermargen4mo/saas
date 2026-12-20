@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.text.format.Formatter
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -17,24 +18,40 @@ class DownloadService : Service() {
     private val handler = MainThread.handler
     private var wakeLock: PowerManager.WakeLock? = null
     private var lastStartId = 0
+    private var renewedAt = 0L
+    private val downloads get() = (application as HripsApp).downloads
+
+    private fun listen() {
+        downloads.serviceChanged = {
+            handler.removeCallbacks(tick)
+            handler.post(tick)
+        }
+    }
+
+    private fun detach() {
+        downloads.serviceChanged = null
+        handler.removeCallbacks(tick)
+        releaseWake()
+    }
 
     private val tick = object : Runnable {
         override fun run() {
-            val downloads = (application as HripsApp).downloads
             val running = downloads.items.filter(downloads::isActive)
             if (running.isEmpty()) {
-                releaseWake()
+                detach()
                 ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf(lastStartId)
                 return
             }
-            if (running.any { it.status != DlStatus.WAITING }) acquireWake() else releaseWake()
+            // Для ожидания сети есть NetworkCallback, для повтора — отдельный таймер.
+            val transferring = running.any { it.status == DlStatus.RUNNING }
+            if (transferring) acquireWake() else releaseWake()
             val key = notificationKey(running)
             if (key != shownKey) {
-                shownKey = key
-                getSystemService(NotificationManager::class.java).notify(ID, build(running))
+                runCatching { getSystemService(NotificationManager::class.java).notify(ID, build(running)) }
+                    .onSuccess { shownKey = key }
             }
-            handler.postDelayed(this, TICK_MS)
+            if (transferring) handler.postDelayed(this, TICK_MS)
         }
     }
 
@@ -51,7 +68,7 @@ class DownloadService : Service() {
             running.any { it.canPause },
             running.map { it.status },
             running.firstOrNull { it.waitReason != null }?.waitReason,
-            if (total > 0) done * 100 / total else done shr 20,
+            if (total > 0) (100.0 * done / total).toInt() else done shr 20,
             running.sumOf { it.speed } shr 15,
         )
     }
@@ -61,7 +78,9 @@ class DownloadService : Service() {
             ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hrips:download")
             ?.also { it.setReferenceCounted(false); wakeLock = it }
             ?: return
-        runCatching { wl.acquire(WAKE_TIMEOUT_MS) }
+        val now = SystemClock.elapsedRealtime()
+        if (wl.isHeld && now - renewedAt < WAKE_TIMEOUT_MS / 2) return
+        runCatching { wl.acquire(WAKE_TIMEOUT_MS) }.onSuccess { renewedAt = now }
     }
 
     private fun releaseWake() {
@@ -75,14 +94,14 @@ class DownloadService : Service() {
     )
 
     private fun build(running: List<DownloadItem>): Notification {
-        val downloads = (application as HripsApp).downloads
         val title = when {
-            running.isNotEmpty() && running.all { it.isPrivate } ->
+            running.isEmpty() -> "Загрузки"
+            running.all { it.isPrivate } ->
                 if (running.size == 1) "Приватная загрузка" else "Приватные загрузки: ${running.size}"
             running.size == 1 -> running[0].name
             else -> "Загрузки: ${running.size}"
         }
-        val allWaiting = running.all { it.status == DlStatus.WAITING }
+        val allWaiting = running.isNotEmpty() && running.all { it.status == DlStatus.WAITING }
         val canPause = running.any { it.canPause }
         val b = NotificationCompat.Builder(this, Downloads.CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
@@ -110,9 +129,9 @@ class DownloadService : Service() {
         )
         if (totalKnown) {
             val total = known.sumOf { it.total }
-            b.setProgress(100, (doneBytes * 100 / total).toInt().coerceIn(0, 100), allWaiting)
+            b.setProgress(100, (100.0 * doneBytes / total).toInt().coerceIn(0, 100), false)
         } else {
-            b.setProgress(0, 0, true)
+            b.setProgress(0, 0, !allWaiting)
         }
         return b.build()
     }
@@ -132,7 +151,7 @@ class DownloadService : Service() {
         val n = NotificationCompat.Builder(this, Downloads.CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title)
-            .setContentText("Приостановлено. Прогресс сохранён")
+            .setContentText(if (paused.all { it.validator != null }) "Приостановлено. Прогресс сохранён" else "Приостановлено. Без докачки файл загрузится заново")
             .setContentIntent(downloads.openPageIntent())
             .addAction(android.R.drawable.ic_media_play, "Продолжить", action(1003, ACTION_RESUME_ALL))
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Отменить", action(1001, ACTION_CANCEL_ALL))
@@ -143,16 +162,40 @@ class DownloadService : Service() {
     }
 
     private fun stopForegroundNow() {
-        handler.removeCallbacks(tick)
-        releaseWake()
-        ServiceCompat.startForeground(this, ID, build(emptyList()), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        detach()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
-        val downloads = (application as HripsApp).downloads
+        try {
+            // Если процесс запущен кнопкой в старом уведомлении, дождаться очереди уже в foreground.
+            if (intent?.action != null) {
+                ServiceCompat.startForeground(this, ID, build(emptyList()), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                downloads.whenRestored {
+                    try {
+                        dispatch(intent, startId)
+                    } catch (e: Exception) {
+                        AppLog.w("Downloads", "Не удалось выполнить действие с загрузками", e)
+                        detach()
+                        stopSelf(startId)
+                    }
+                }
+                return START_NOT_STICKY
+            }
+            return dispatch(intent, startId)
+        } catch (e: Exception) {
+            // Лимит dataSync на Android 15+ или запуск из фона: не роняем весь браузер.
+            AppLog.w("Downloads", "Не удалось запустить фоновую службу", e)
+            detach()
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+    }
+
+    private fun dispatch(intent: Intent?, startId: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
+        listen()
         when (intent?.action) {
             ACTION_CANCEL_ALL -> {
                 downloads.cancelAll()
@@ -163,10 +206,13 @@ class DownloadService : Service() {
             }
             ACTION_PAUSE_ALL -> {
                 downloads.pauseAll()
-                stopForegroundNow()
                 showPaused(downloads)
-                stopSelf(startId)
-                return START_NOT_STICKY
+                // В очереди могут остаться потоки без паузы и файлы на этапе сохранения.
+                if (downloads.items.none(downloads::isActive)) {
+                    stopForegroundNow()
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
             }
             ACTION_RESUME_ALL -> {
                 nm.cancel(PAUSED_ID)
@@ -174,24 +220,23 @@ class DownloadService : Service() {
             }
             else -> nm.cancel(PAUSED_ID)
         }
-        ServiceCompat.startForeground(this, ID, build(downloads.items.filter(downloads::isActive)), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        shownKey = null
+        val queue = downloads.items.filter(downloads::isActive)
+        ServiceCompat.startForeground(this, ID, build(queue), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        shownKey = notificationKey(queue)
         handler.removeCallbacks(tick)
         handler.post(tick)
         return START_NOT_STICKY
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        (application as? HripsApp)?.downloads?.pauseFromServiceTimeout()
-        handler.removeCallbacks(tick)
-        releaseWake()
+        detach()
+        downloads.pauseFromServiceTimeout()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(tick)
-        releaseWake()
+        detach()
         super.onDestroy()
     }
 

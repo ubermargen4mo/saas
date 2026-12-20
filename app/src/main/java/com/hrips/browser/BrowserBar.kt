@@ -2,6 +2,7 @@
 
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
@@ -71,9 +72,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -126,15 +127,18 @@ internal class BarPalette(
     val container: Color,
     val content: Color,
     val edge: Color,
+    val glass: BarGlass?,
 )
 
 @Composable
-internal fun rememberBarPalette(): BarPalette {
+internal fun rememberBarPalette(glass: BarGlass? = null): BarPalette {
     val cs = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val container by animateColorAsState(cs.surfaceContainerHigh, motion.defaultEffectsSpec<Color>(), label = "barContainer")
     val content by animateColorAsState(cs.onSurface, motion.defaultEffectsSpec<Color>(), label = "barContent")
-    return BarPalette(container, content, content.copy(alpha = 0.10f))
+    // Pills outside the page bar (tab switcher, find bar) turn to glass only with «Окна и меню».
+    val fill = if (glass == null) glassControlFill(cs, container) else container
+    return BarPalette(fill, content, content.copy(alpha = 0.10f), glass)
 }
 
 @Composable
@@ -156,12 +160,14 @@ internal fun BarPill(
             modifier
         },
         shape = CircleShape,
-        color = palette.container,
+        color = if (palette.glass == null) palette.container else Color.Transparent,
         contentColor = palette.content,
-        shadowElevation = 6.dp,
-        border = BorderStroke(0.5.dp, palette.edge),
+        shadowElevation = if (palette.glass == null) 6.dp else 4.dp,
+        border = palette.glass?.border(palette.content) ?: panelEdge(MaterialTheme.colorScheme),
     ) {
-        CompositionLocalProvider(LocalPillPress provides if (pressHost) host else null, content = content)
+        CompositionLocalProvider(LocalPillPress provides if (pressHost) host else null) {
+            if (palette.glass == null) content() else GlassPillContent(palette.glass, palette.container, content)
+        }
     }
 }
 
@@ -343,6 +349,7 @@ private fun DrawScope.drawTabDots(count: Int, index: Float, color: Color, alpha:
 @Composable
 internal fun BottomBar(
     tab: Tab,
+    glass: BarGlass?,
     browser: Browser,
     shown: String,
     collapsed: Boolean,
@@ -378,7 +385,7 @@ internal fun BottomBar(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val palette = rememberBarPalette()
+    val palette = rememberBarPalette(glass)
 
     val calm = remember { spring<Float>(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow) }
     val collapseState = animateFloatAsState(
@@ -452,6 +459,7 @@ internal fun BottomBar(
     Row(
         modifier
             .fillMaxWidth()
+            .glassStrip(glass)
             .barWidth(t, HripsLayout.BarSideMargin) { compactWidthPx },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -508,7 +516,7 @@ internal fun BottomBar(
                     val p = swipeP
                     scaleX = s * (1f - 0.03f * p)
                     scaleY = s * (1f + 0.10f * p)
-                            translationY = lift
+                    translationY = lift
                 }
                 .appearLayer(appearMid, rise),
         ) {
@@ -721,8 +729,23 @@ internal fun BottomBar(
             BarPill(palette, Modifier.appearLayer(appearRight, rise)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AnimatedDownloadsSlot(downloads, onClick = { if (!collapsed) onDownloads() }, size = HripsLayout.BarHeight, centered = true, barStyle = true)
-                    BarButton(onClick = onMore, inert = collapsed, modifier = Modifier.size(HripsLayout.BarHeight)) {
-                        Icon(HripsIcons.MoreVert, "Меню", Modifier.size(24.dp))
+                    val tabsFirst = glass?.style?.tabsFirst == true
+                    BarButton(
+                        onClick = if (tabsFirst) onSwipeUp else onMore,
+                        onLongClick = when {
+                            tabsFirst -> onMore
+                            glass != null -> onSwipeUp
+                            else -> null
+                        },
+                        longClickLabel = if (tabsFirst) "Меню" else "Вкладки",
+                        inert = collapsed,
+                        modifier = Modifier.size(HripsLayout.BarHeight),
+                    ) {
+                        when {
+                            tabsFirst -> Icon(HripsIcons.StackedTabs, "Вкладки: $tabCount", Modifier.size(24.dp))
+                            glass != null -> Icon(HripsIcons.BarMoreH, "Меню", Modifier.size(24.dp))
+                            else -> Icon(HripsIcons.MoreVert, "Меню", Modifier.size(24.dp))
+                        }
                     }
                 }
             }
@@ -788,27 +811,19 @@ internal fun TabQuickList(
         val list = tabs()
         val currentIndex = list.indexOf(current).coerceAtLeast(0)
         val listState = rememberLazyListState(initialFirstVisibleItemIndex = (currentIndex - 1).coerceAtLeast(0))
-        val cs = MaterialTheme.colorScheme
         Box(
             Modifier
                 .padding(shadowPad)
                 .graphicsLayer {
                     val p = progress.value
                     transformOrigin = TransformOrigin(0.08f, if (below) 0f else 1f)
-                    val sc = 0.55f + 0.45f * p
+                    val sc = 0.9f + 0.1f * p
                     scaleX = sc
                     scaleY = sc
                     alpha = (p * 1.8f).coerceIn(0f, 1f)
                 },
         ) {
-            Surface(
-                modifier = Modifier.widthIn(min = 248.dp, max = 320.dp),
-                shape = RoundedCornerShape(28.dp),
-                color = cs.surfaceContainerHigh,
-                contentColor = cs.onSurface,
-                shadowElevation = 8.dp,
-                border = BorderStroke(0.5.dp, cs.onSurface.copy(alpha = 0.10f)),
-            ) {
+            FloatingPlate(Modifier.widthIn(min = 248.dp, max = 320.dp)) {
                 LazyColumn(
                     Modifier.heightIn(max = 340.dp),
                     state = listState,
@@ -909,13 +924,6 @@ internal fun PillMenu(
             )
         } else {
             val pinned = store.isPinned(tab.id)
-            val first = buildList {
-                if (!tab.home) {
-                    add(MenuEntry(HripsIcons.Share, "Поделиться", onClick = act(onShare)))
-                    add(MenuEntry(HripsIcons.Copy, "Скопировать", onClick = act(onCopy)))
-                }
-                add(MenuEntry(HripsIcons.Link, "Вставить и перейти", onClick = act(onPasteGo)))
-            }
             val second: List<MenuEntry> = if (tab.isPrivate) {
                 emptyList()
             } else {
@@ -929,12 +937,35 @@ internal fun PillMenu(
                 )
             }
             val third = listOf(
-                MenuEntry(HripsIcons.Close, "Закрыть все (${browser.tabs.size})", danger = true, onClick = act(onCloseAll)),
                 MenuEntry(HripsIcons.Close, "Закрыть вкладку", danger = true, onClick = act(onCloseTab)),
+                MenuEntry(HripsIcons.Close, "Закрыть все (${browser.tabs.size})", danger = true, onClick = act(onCloseAll)),
             )
-            listOf(first, second, third)
+            listOf(second, third)
         }
-        SegMenuColumn(entries)
+        if (groups) {
+            SegMenuColumn(entries)
+        } else {
+            // Tiles run their own action, the menu closes first: act() already dismisses.
+            val quick = buildList {
+                if (!tab.home) {
+                    add(MenuEntry(HripsIcons.Copy, "Копировать", onClick = act(onCopy)))
+                    add(MenuEntry(HripsIcons.Share, "Поделиться", onClick = act(onShare)))
+                }
+                add(MenuEntry(HripsIcons.Link, "Вставить", onClick = act(onPasteGo)))
+            }
+            SegMenuColumn(
+                entries,
+                header = if (tab.home) null else ({
+                    MenuHeader(
+                        icon = if (tab.isPrivate) HripsIcons.Mask else HripsIcons.Globe,
+                        title = tab.title.ifBlank { tab.url.toUri().host ?: "Страница" },
+                        detail = tab.url.removePrefix("https://").removePrefix("http://").removeSuffix("/"),
+                        badge = null,
+                    )
+                }),
+                quick = quick,
+            )
+        }
     }
 
     if (creating) {

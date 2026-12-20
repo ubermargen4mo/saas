@@ -1,5 +1,7 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
+import androidx.core.text.htmlEncode
 import android.net.Uri
 import android.text.TextUtils
 import android.util.Base64
@@ -196,7 +198,7 @@ object ErrorPages {
             Info(Kind.ALERT, "Не удалось загрузить страницу", "Что-то пошло не так при загрузке $host.", listOf("Обновите страницу или откройте её позже"))
     }
 
-    private fun esc(s: String) = TextUtils.htmlEncode(s)
+    private fun esc(s: String) = s.htmlEncode()
 
     private fun jsString(s: String) = JSONObject.quote(s)
         .replace("<", "\\u003c")
@@ -246,7 +248,7 @@ object ErrorPages {
 
     fun dataUri(target: String?, error: WebRequestError, offline: Boolean = false): String {
         val url = target.orEmpty()
-        val parsed = runCatching { Uri.parse(url) }.getOrNull()
+        val parsed = runCatching { url.toUri() }.getOrNull()
         val host = parsed?.host.orEmpty().ifEmpty { url.ifEmpty { "сайт" } }.take(100)
         val info = describe(error, host, offline)
 

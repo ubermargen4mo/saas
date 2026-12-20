@@ -1,5 +1,7 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
+import androidx.core.content.edit
 import android.Manifest
 import android.app.DownloadManager
 import android.app.NotificationChannel
@@ -37,30 +39,23 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.io.RandomAccessFile
+import java.io.BufferedOutputStream
 import java.util.Locale
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.Future
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-private val CONTENT_RANGE_START = Regex("""bytes\s+(\d+)-""", RegexOption.IGNORE_CASE)
 private val CONTENT_DISPOSITION_FILENAME_EXT = Regex("filename\\*\\s*=\\s*[^']*''([^;]+)", RegexOption.IGNORE_CASE)
 private val CONTENT_DISPOSITION_FILENAME = Regex("filename\\s*=\\s*\"?([^\";]+)\"?", RegexOption.IGNORE_CASE)
 private const val TAG = "Downloads"
 private const val START_FAILED = "Не удалось начать загрузку. Проверьте соединение и повторите"
 
 private fun Map<String, String>.mimeType() = this["content-type"]?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
-
-private fun Map<String, String>.isEncoded(): Boolean {
-    val encoding = this["content-encoding"]?.trim()?.lowercase(Locale.ROOT).orEmpty()
-    return encoding.isNotEmpty() && encoding != "identity"
-}
 
 enum class DlStatus { QUEUED, RUNNING, PAUSED, WAITING, DONE, FAILED, CANCELLED }
 
@@ -78,7 +73,7 @@ class DownloadItem(val id: Int, val name: String, val mime: String) {
 
     var url: String? = null
     var referrer: String? = null
-    var validator: String? = null
+    @Volatile var validator: String? = null
     internal var partial: File? = null
     internal var opener: (() -> InputStream)? = null
 
@@ -91,13 +86,18 @@ class DownloadItem(val id: Int, val name: String, val mime: String) {
     @Volatile internal var lastProgressMark = 0L
     @Volatile internal var waitingForNet = false
     internal val running = AtomicBoolean(false)
-    @Volatile internal var task: Future<*>? = null
+    @Volatile internal var task: Runnable? = null
+    @Volatile internal var fetching: CompletableFuture<WebResponse?>? = null
+    @Volatile internal var publishing = false
+    @Volatile internal var restart = false
+    @Volatile internal var firstLength = -1L
+    internal val stopped get() = cancelled || paused || resumePending
     @Volatile internal var input: InputStream? = null
     var isPrivate = false
-    internal var onDone: (() -> Unit)? = null
+    @Volatile internal var onDone: (() -> Unit)? = null
     internal val doneDelivered = AtomicBoolean(false)
 
-    val canPause: Boolean get() = url != null && total > 0 && !saving
+    val canPause: Boolean get() = url != null && total > 0 && !saving && !publishing
     val canRetry: Boolean get() = url != null
 }
 
@@ -112,26 +112,32 @@ class PendingDownload(
     val url: String? = null,
     val validator: String? = null,
     val referrer: String? = null,
+    val bodyBytes: Long = total,
 )
 
 class Downloads(private val context: Context) {
     val items = mutableStateListOf<DownloadItem>()
     val pending = mutableStateListOf<PendingDownload>()
     val fx = DownloadFx()
-    var pageRequested by mutableStateOf(false)
 
     private val main = MainThread.handler
     private val prefs = context.getSharedPreferences("hrips", Context.MODE_PRIVATE)
     private val nextId = AtomicInteger(1000)
     private val io = ThreadPoolExecutor(
         3, 3,
-        0L, TimeUnit.MILLISECONDS,
+        30L, TimeUnit.SECONDS,
         ArrayBlockingQueue(24),
         { runnable ->
             Thread(runnable, "hrips-download").apply { isDaemon = true }
         },
-    )
+    ).apply { allowCoreThreadTimeOut(true) }
 
+    // Отдельная очередь: закрытие заблокированного потока не ждёт окончания самих загрузок.
+    private val closer = ThreadPoolExecutor(2, 2, 30L, TimeUnit.SECONDS, LinkedBlockingQueue()) {
+        Thread(it, "hrips-download-close").apply { isDaemon = true }
+    }.apply { allowCoreThreadTimeOut(true) }
+    internal var serviceChanged: (() -> Unit)? = null
+    private var watchingNetwork = false
     private var privateDownloadsVisible = true
     private var watchdogOn = false
     private var persistQueued = false
@@ -146,11 +152,31 @@ class Downloads(private val context: Context) {
 
     var requestNotifications: (() -> Unit)? = null
 
+    private var ready = false
+    private val afterRestore = ArrayDeque<() -> Unit>()
+
+    internal fun whenRestored(block: () -> Unit) {
+        if (ready) block() else afterRestore.addLast(block)
+    }
+
     init {
         val channel = NotificationChannel(CHANNEL, "Загрузки", NotificationManager.IMPORTANCE_LOW)
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        restore()
         watchNetwork()
+        // Не читать историю, не обходить каталог и не делать stat по каждому .part из onCreate.
+        io.execute {
+            val saved = runCatching { readSaved() }.getOrElse {
+                AppLog.w(TAG, "state not restored", it)
+                emptyList()
+            }
+            main.post {
+                items.addAll(saved)
+                ready = true
+                while (afterRestore.isNotEmpty()) afterRestore.removeFirst().invoke()
+                saved.filter { it.status == DlStatus.WAITING && it in items }.forEach { scheduleRetry(it) }
+                serviceChanged?.invoke()
+            }
+        }
     }
 
     fun toast(msg: String) = Notices.show(msg)
@@ -170,6 +196,8 @@ class Downloads(private val context: Context) {
         return (done.toFloat() / total).coerceIn(0f, 1f)
     }
 
+    internal fun discard(response: WebResponse?) = closeAsync(response?.body)
+
     fun request(response: WebResponse, isPrivate: Boolean = false, referrer: String? = null, onDone: (() -> Unit)? = null) {
         try {
             val body = response.body
@@ -185,14 +213,13 @@ class Downloads(private val context: Context) {
                 MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
                     ?: "application/octet-stream"
             } else headerMime
-            val total = if (headers.isEncoded()) -1L else (headers["content-length"]?.toLongOrNull() ?: -1L)
-            val etag = headers["etag"]?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("W/") }
-            val validator = etag ?: headers["last-modified"]?.trim()?.takeIf { it.isNotEmpty() }
+            val plan = transferPlan(response.statusCode, headers, 0, -1, null)
             val host = plainHost(response.uri)
-            val p = PendingDownload(body, name, mime, total, host, onDone, isPrivate, response.uri, validator, referrer)
+            val p = PendingDownload(body, name, mime, plan.total, host, onDone, isPrivate, response.uri,
+                plan.validator, referrer, plan.bodyBytes)
             main.post {
                 if (pending.size >= MAX_PENDING) {
-                    runCatching { p.body.close() }
+                    closeAsync(p.body)
                     toast("Слишком много ожидающих загрузок")
                     p.onDone?.let { it() }
                     return@post
@@ -202,19 +229,21 @@ class Downloads(private val context: Context) {
                 if ((context.applicationContext as? HripsApp)?.store?.askBeforeDownload == false) accept(p, name)
             }
         } catch (e: Exception) {
+            closeAsync(response.body)
             AppLog.w(TAG, "download failed to start", e)
             toast(START_FAILED)
             onDone?.let { main.post(it) }
         }
     }
 
-    fun accept(p: PendingDownload, name: String) {
-        if (!pending.remove(p)) return
+    fun accept(p: PendingDownload, name: String) = whenRestored {
+        if (!pending.remove(p)) return@whenRestored
         val safeName = sanitizeFilename(name, p.mime)
         val item = DownloadItem(nextId.getAndIncrement(), safeName, p.mime)
         item.onDone = p.onDone
         try {
             item.total = p.total
+            item.firstLength = p.bodyBytes
             item.isPrivate = p.isPrivate
             item.url = p.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
             item.referrer = p.referrer
@@ -228,7 +257,7 @@ class Downloads(private val context: Context) {
         } catch (e: Exception) {
             AppLog.w(TAG, "download failed to start", e)
             toast(START_FAILED)
-            runCatching { p.body.close() }
+            closeAsync(p.body)
             item.task = null
             item.input = null
             item.status = DlStatus.FAILED
@@ -242,33 +271,37 @@ class Downloads(private val context: Context) {
     fun saveStream(name: String, mime: String, isPrivate: Boolean = false, open: () -> InputStream) {
         val safeMime = mime.trim().lowercase(Locale.ROOT).takeIf { it.contains('/') } ?: "application/octet-stream"
         val safeName = sanitizeFilename(name, safeMime)
-        val item = DownloadItem(nextId.getAndIncrement(), safeName, safeMime)
-        item.isPrivate = isPrivate
-        item.opener = open
         main.post {
-            try {
+            whenRestored {
+                val item = DownloadItem(nextId.getAndIncrement(), safeName, safeMime)
+                item.isPrivate = isPrivate
+                item.opener = open
                 item.partial = newPartial(item)
                 items.add(0, item)
                 startWorker(item, null)
-            } catch (e: Exception) {
-                item.error = e.message ?: e.javaClass.simpleName
-                item.status = DlStatus.FAILED
-                item.finishedAt = System.currentTimeMillis()
-                notifyFinished(item)
             }
         }
     }
 
     fun decline(p: PendingDownload) {
         if (!pending.remove(p)) return
-        runCatching { p.body.close() }
+        closeAsync(p.body)
         p.onDone?.let { main.post(it) }
     }
 
-    private fun newPartial(item: DownloadItem): File {
-        val f = File(partialDir, "${item.id}.part")
-        if (f.exists()) f.delete()
-        return f
+    private fun newPartial(item: DownloadItem) = File(partialDir, "${item.id}.part")
+
+    /** Future.cancel до запуска не выполнял finally и оставлял running=true навсегда. */
+    private fun interruptTransfer(item: DownloadItem) {
+        item.fetching?.cancel(false)
+        closeAsync(item.input)
+        val task = item.task ?: return
+        if (io.remove(task)) {
+            item.task = null
+            item.input = null
+            item.running.set(false)
+            deliverDone(item)
+        }
     }
 
     fun pause(item: DownloadItem) {
@@ -279,7 +312,7 @@ class Downloads(private val context: Context) {
         item.status = DlStatus.PAUSED
         item.speed = 0L
         item.waitReason = null
-        closeAsync(item.input)
+        interruptTransfer(item)
         persist()
     }
 
@@ -291,9 +324,18 @@ class Downloads(private val context: Context) {
         val st = item.status
         if (st != DlStatus.PAUSED && st != DlStatus.WAITING && st != DlStatus.FAILED && st != DlStatus.CANCELLED) return
         if (item.url == null) return
+        if (item.running.get()) {
+            // Дождаться закрытия старого дескриптора. Не снимать флаг остановки преждевременно.
+            item.resumePending = true
+            return
+        }
         main.removeCallbacksAndMessages(item)
-        val p = item.partial ?: newPartial(item).also { item.partial = it }
-        if (st == DlStatus.CANCELLED && !item.running.get()) runCatching { p.delete() }
+        if (item.partial == null) item.partial = newPartial(item)
+        if (st == DlStatus.CANCELLED) {
+            item.validator = null
+            item.done = 0L
+            item.restart = true
+        }
         item.cancelled = false
         item.paused = false
         item.error = null
@@ -301,7 +343,6 @@ class Downloads(private val context: Context) {
         item.waitingForNet = false
         item.failures = 0
         item.finishedAt = 0L
-        item.done = if (p.exists()) p.length() else 0L
         item.disk = item.done
         item.lastProgressMark = item.done
         item.status = DlStatus.QUEUED
@@ -317,18 +358,17 @@ class Downloads(private val context: Context) {
     fun cancel(item: DownloadItem) {
         if (!isOngoing(item)) return
         item.cancelled = true
+        item.opener = null
         item.paused = false
         item.resumePending = false
         main.removeCallbacksAndMessages(item)
-        closeAsync(item.input)
-        item.task?.cancel(true)
+        interruptTransfer(item)
         item.status = DlStatus.CANCELLED
         item.speed = 0L
         item.waitReason = null
         item.finishedAt = System.currentTimeMillis()
         if (!item.running.get()) item.partial?.let { deleteQuiet(it) }
         deliverDone(item)
-        io.purge()
         persist()
     }
 
@@ -348,7 +388,7 @@ class Downloads(private val context: Context) {
     fun remove(item: DownloadItem, deleteFile: Boolean) {
         if (isOngoing(item)) cancel(item)
         item.partial?.let { if (!item.running.get()) deleteQuiet(it) }
-        if (deleteFile) item.uri?.let { delete(it) }
+        if (deleteFile) item.uri?.let { uri -> closer.execute { delete(uri) } }
         items.remove(item)
         persist()
     }
@@ -358,19 +398,16 @@ class Downloads(private val context: Context) {
         items.filter { it.isPrivate && !isActive(it) }.forEach { remove(it, false) }
     }
 
-    fun clearFinished() {
+    fun clearFinished() = whenRestored {
         items.filter { !isOngoing(it) }.forEach { remove(it, false) }
     }
 
-    private enum class Pump { COMPLETE, STOPPED, SHORT }
-
     private class PermanentFailure(message: String) : IOException(message)
-
-    private class Remote(val stream: InputStream?, val startAt: Long)
+    private class Remote(val stream: InputStream, val plan: TransferPlan)
 
     private fun startWorker(item: DownloadItem, first: InputStream?) {
         if (item.cancelled) {
-            runCatching { first?.close() }
+            closeAsync(first)
             return
         }
         if (!item.running.compareAndSet(false, true)) {
@@ -379,12 +416,16 @@ class Downloads(private val context: Context) {
         }
         item.paused = false
         item.resumePending = false
-        item.lastReadAt = System.currentTimeMillis()
+        item.lastReadAt = SystemClock.elapsedRealtime()
         try {
-            item.task = io.submit { worker(item, first) }
+            val task = Runnable { worker(item, first) }
+            item.task = task
+            io.execute(task)
         } catch (e: RejectedExecutionException) {
             item.running.set(false)
-            runCatching { first?.close() }
+            item.task = null
+            closeAsync(first)
+            deliverDone(item)
             item.input = null
             if (item.url == null) {
                 failItem(item, "Слишком много загрузок сразу. Повторите чуть позже", keepPartial = false)
@@ -396,221 +437,215 @@ class Downloads(private val context: Context) {
             persist()
             return
         }
-        startService()
-        ensureWatchdog()
+        if (serviceChanged == null) startService() else serviceChanged?.invoke()
     }
 
     private fun worker(item: DownloadItem, first: InputStream?) {
         var stream: InputStream? = first
         try {
-            if (item.cancelled || item.paused) return
+            if (item.stopped) return
             ui {
-                if (!item.cancelled && !item.paused && (item.status == DlStatus.QUEUED || item.status == DlStatus.WAITING)) {
+                if (!item.stopped && (item.status == DlStatus.QUEUED || item.status == DlStatus.WAITING)) {
                     item.status = DlStatus.RUNNING
                     item.waitReason = null
                     item.error = null
+                    serviceChanged?.invoke()
+                    ensureWatchdog()
                 }
             }
             val partial = item.partial ?: throw PermanentFailure("Нет места для временного файла")
-            var startAt = 0L
+            if (item.restart) {
+                if (partial.exists() && !partial.delete()) throw PermanentFailure("Не удалось сбросить загрузку")
+                item.restart = false
+            }
+            var plan = TransferPlan(0, item.firstLength, item.total, item.validator)
             if (stream == null) {
                 val opener = item.opener
                 if (opener != null) {
                     stream = opener()
                 } else {
-                    val have = if (partial.exists()) partial.length() else 0L
-                    val remote = openRemote(item, have)
-                    stream = remote.stream
-                    startAt = remote.startAt
-                    if (stream == null) {
+                    val have = partial.length()
+                    if (have > 0 && have == item.total) {
+                        // Файл целиком получен, но в прошлый раз провайдер не смог его сохранить.
+                        item.disk = have
                         finish(item, partial)
                         return
                     }
+                    val remote = openRemote(item, have)
+                    stream = remote.stream
+                    plan = remote.plan
                 }
             }
-            if (item.cancelled || item.paused || item.resumePending) return
+            if (item.stopped) return
             val input: InputStream = stream
             item.input = input
-            item.lastReadAt = System.currentTimeMillis()
-            when (pump(item, input, partial, startAt)) {
-                Pump.STOPPED -> Unit
-                Pump.SHORT -> throw IOException("Соединение закрыто раньше времени")
-                Pump.COMPLETE -> finish(item, partial)
+            item.lastReadAt = SystemClock.elapsedRealtime()
+            if (plan.total < 0 || item.url == null || (plan.validator == null && plan.bodyBytes == plan.total)) {
+                // Непродолжаемые потоки можно сразу писать в закрытый IS_PENDING: без .part и полной второй копии.
+                if (plan.total > 0 && plan.total != plan.bodyBytes) throw InvalidRange()
+                val uri = writeOutput(item) { output -> pump(item, input, output, plan) }
+                complete(item, uri, partial)
+                return
             }
+            if (plan.offset > 0 && partial.length() != plan.offset) throw InvalidRange()
+            FileOutputStream(partial, plan.offset > 0).use { output -> pump(item, input, output, plan) }
+            if (item.stopped) return
+            if (item.disk < plan.total) {
+                // Правильный 206 ограниченного размера — продолжение сразу, а не ошибка с задержкой.
+                if (plan.validator == null) throw PermanentFailure("Сервер не позволяет продолжить этот файл")
+                item.resumePending = true
+                ui { if (!item.cancelled && !item.paused) item.status = DlStatus.QUEUED }
+            } else finish(item, partial)
         } catch (e: PermanentFailure) {
-            if (!item.cancelled && !item.paused) {
-                val msg = e.message ?: "Ошибка"
-                ui { if (!item.cancelled && !item.paused) failItem(item, msg, keepPartial = item.url != null) }
-            }
+            val msg = e.message ?: "Ошибка"
+            ui { if (!item.stopped) failItem(item, msg, keepPartial = item.url != null) }
         } catch (e: Exception) {
-            if (!item.cancelled && !item.paused && !item.resumePending) onInterrupted(item, e)
+            if (!item.stopped) onInterrupted(item, e)
         } finally {
             runCatching { stream?.close() }
             item.input = null
-            item.task = null
-            if (item.cancelled) item.partial?.let { deleteQuiet(it) }
-            item.running.set(false)
+            item.fetching = null
+            if (item.cancelled || item.url == null) item.partial?.let(::deleteQuiet)
             deliverDone(item)
             ui {
-                if (item.resumePending) {
+                // Все переходы выполняются последовательно с pause/resume на главном потоке.
+                item.task = null
+                item.publishing = false
+                item.running.set(false)
+                if (item.paused) item.done = item.disk
+                if (item.resumePending && item in items) {
                     item.resumePending = false
-                    if (!item.cancelled && !item.paused) startWorker(item, null)
+                    if (item.status == DlStatus.QUEUED) startWorker(item, null) else resume(item)
                 }
             }
         }
     }
 
-    private fun pump(item: DownloadItem, stream: InputStream, partial: File, startAt: Long): Pump {
-        return RandomAccessFile(partial, "rw").use { raf ->
-            raf.setLength(startAt)
-            raf.seek(startAt)
-            var written = startAt
-            item.disk = written
-            ui { if (item.status == DlStatus.RUNNING) item.done = startAt }
-            val buf = ByteArray(BUFFER_SIZE)
-            var tickT = System.nanoTime()
-            var tickB = written
-            var speed = 0L
-            while (true) {
-                if (item.cancelled || item.paused || item.resumePending) {
-                    val d = written
-                    ui { if (item.status == DlStatus.RUNNING) { item.done = d; item.speed = 0L } }
-                    return@use Pump.STOPPED
-                }
-                val n = stream.read(buf)
-                if (n < 0) break
-                item.lastReadAt = System.currentTimeMillis()
-                raf.write(buf, 0, n)
-                written += n
-                item.disk = written
-                val now = System.nanoTime()
-                if (now - tickT >= UI_TICK_NS) {
-                    val inst = (written - tickB) * 1_000_000_000.0 / (now - tickT)
-                    speed = if (speed == 0L) inst.toLong() else (speed * 0.6 + inst * 0.4).toLong()
-                    tickT = now
-                    tickB = written
-                    val d = written
-                    val sp = speed
-                    ui { if (item.status == DlStatus.RUNNING) { item.done = d; item.speed = sp } }
-                }
+    private fun checkTransfer(item: DownloadItem) {
+        if (item.stopped) throw IOException("Загрузка остановлена")
+    }
+
+    private fun pump(item: DownloadItem, source: InputStream, out: OutputStream, plan: TransferPlan) {
+        item.disk = plan.offset
+        item.validator = plan.validator
+        ui {
+            if (!item.stopped) {
+                item.total = plan.total
+                item.done = plan.offset
+                item.speed = 0L
+                persist()
             }
-            val d = written
-            ui { if (item.status == DlStatus.RUNNING) { item.done = d; item.speed = 0L } }
-            val t = item.total
-            if (t > 0 && written < t) Pump.SHORT else Pump.COMPLETE
         }
+        val meter = TransferMeter(plan.offset, System.nanoTime())
+        val report: (Long, Long) -> Unit = { done, speed ->
+            ui { if (!item.stopped && item.status == DlStatus.RUNNING) { item.done = done; item.speed = speed } }
+        }
+        // Gecko может отдавать сеть блоками по несколько КБ. Склеиваем мелкие записи до обращения к ФС.
+        val buffered = BufferedOutputStream(out, BUFFER_SIZE)
+        try {
+            pumpDownload(source, buffered, ByteArray(BUFFER_SIZE), plan.bodyBytes, { checkTransfer(item) }) { received ->
+                item.lastReadAt = SystemClock.elapsedRealtime()
+                item.disk = plan.offset + received
+                meter.update(received, System.nanoTime(), report)
+            }
+        } finally {
+            if (!item.cancelled) buffered.flush() // в том числе сохранить хвост при паузе
+        }
+        report(item.disk, 0)
     }
 
     private fun openRemote(item: DownloadItem, have: Long): Remote {
         val url = item.url ?: throw PermanentFailure("Нет адреса, чтобы продолжить загрузку")
-        val resp = fetchBlocking(item, url, have) ?: throw IOException("Нет ответа от сервера")
-        val code = resp.statusCode
-        val h = resp.headers.mapKeys { it.key.lowercase(Locale.ROOT) }
-        when {
-            code == 206 -> {
-                if (have > 0) {
-                    val start = CONTENT_RANGE_START.find(h["content-range"].orEmpty())?.groupValues?.get(1)?.toLongOrNull()
-                    if (start != have) {
-                        runCatching { resp.body?.close() }
-                        truncate(item)
-                        throw IOException("Сервер вернул не тот участок файла")
-                    }
-                }
-                return Remote(resp.body ?: throw IOException("Пустой ответ сервера"), have)
-            }
-            code in 200..299 -> {
-                if (h.mimeType() == "text/html" && !item.mime.startsWith("text/")) {
-                    runCatching { resp.body?.close() }
-                    throw PermanentFailure("Сервер вместо файла вернул страницу. Скачайте файл заново со страницы")
-                }
-                if (have > 0) {
-                    ui { Notices.show("Сервер не поддерживает докачку: «${item.name}» качается заново") }
-                }
-                val len = h["content-length"]?.toLongOrNull()
-                if (len != null && len > 0 && !h.isEncoded()) ui { item.total = len }
-                return Remote(resp.body ?: throw IOException("Пустой ответ сервера"), 0L)
-            }
-            code == 416 -> {
-                runCatching { resp.body?.close() }
-                if (item.total > 0 && have == item.total) return Remote(null, have)
-                truncate(item)
-                throw IOException("Продолжить не удалось, файл будет загружен заново")
-            }
-            code in 400..499 && code != 408 && code != 429 -> {
-                runCatching { resp.body?.close() }
-                throw PermanentFailure(
-                    when (code) {
+        // Без валидатора старый и новый файл одинаковой длины могут быть разными.
+        var from = if (item.validator != null && (item.total < 0 || have < item.total)) have else 0L
+        while (true) {
+            checkTransfer(item)
+            val resp = fetchBlocking(item, url, from) ?: throw IOException("Нет ответа от сервера")
+            val code = resp.statusCode
+            val h = resp.headers.mapKeys { it.key.lowercase(Locale.ROOT) }
+            try {
+                if (code == 416 && from > 0) throw InvalidRange()
+                if (code in 400..499 && code != 408 && code != 429) {
+                    throw PermanentFailure(when (code) {
                         401, 403 -> "Доступ закрыт (код $code). Ссылка могла устареть, скачайте файл заново"
                         404, 410 -> "Файл больше не доступен на сервере (код $code)"
                         else -> "Сервер ответил: $code"
-                    },
-                )
-            }
-            else -> {
+                    })
+                }
+                if (code !in 200..299) throw IOException("Сервер ответил: $code")
+                if (h.mimeType() == "text/html" && !item.mime.startsWith("text/")) {
+                    throw PermanentFailure("Сервер вместо файла вернул страницу. Скачайте файл заново со страницы")
+                }
+                val plan = transferPlan(code, h, from, item.total, item.validator.takeIf { from > 0 })
+                if (have > 0 && plan.offset == 0L) {
+                    ui { if (!item.stopped) Notices.show("Сервер не подтвердил докачку. Загрузка начата заново") }
+                }
+                return Remote(resp.body ?: throw IOException("Пустой ответ сервера"), plan)
+            } catch (e: Exception) {
                 runCatching { resp.body?.close() }
-                throw IOException("Сервер ответил: $code")
+                if (e !is InvalidRange || from == 0L) throw e
+                // Не уничтожать сохранённую часть до ответа на новый запрос.
+                from = 0L
             }
         }
     }
 
-    private fun truncate(item: DownloadItem) {
-        item.partial?.let { f -> runCatching { RandomAccessFile(f, "rw").use { it.setLength(0) } } }
-    }
-
     private fun fetchBlocking(item: DownloadItem, url: String, from: Long): WebResponse? {
-        val latch = CountDownLatch(1)
-        val result = AtomicReference<WebResponse?>(null)
-        val abandoned = AtomicBoolean(false)
+        val result = CompletableFuture<WebResponse?>()
+        item.fetching = result
         val app = context.applicationContext as HripsApp
         main.post {
+            if (result.isDone || item.stopped) {
+                result.cancel(false)
+                return@post
+            }
             try {
                 app.browser.fetchRange(
                     url, item.referrer, item.isPrivate,
                     range = if (from > 0) "bytes=$from-" else null,
                     ifRange = if (from > 0) item.validator else null,
-                ) { r ->
-                    if (abandoned.get()) runCatching { r?.body?.close() }
-                    else result.set(r)
-                    latch.countDown()
-                }
+                ) { response -> if (!result.complete(response)) closeAsync(response?.body) }
             } catch (_: Exception) {
-                latch.countDown()
+                result.complete(null)
             }
         }
-        if (!latch.await(FETCH_TIMEOUT_S, TimeUnit.SECONDS)) {
-            abandoned.set(true)
-            result.getAndSet(null)?.let { r -> runCatching { r.body?.close() } }
-            return null
+        return try {
+            result.get(FETCH_TIMEOUT_S, TimeUnit.SECONDS)
+        } catch (e: Exception) {
+            if (!result.cancel(false) && !result.isCompletedExceptionally) closeAsync(result.getNow(null)?.body)
+            throw e
+        } finally {
+            item.fetching = null
         }
-        return result.get()
     }
 
     private fun finish(item: DownloadItem, partial: File) {
-        ui { item.saving = true; item.speed = 0L }
+        item.publishing = true
+        if (item.stopped) return
+        ui { if (!item.stopped) { item.saving = true; item.speed = 0L; serviceChanged?.invoke() } }
         val uri = try {
-            saveToDownloads(item, partial)
+            writeOutput(item) { output -> copyPartial(item, partial, output) }
         } catch (e: Exception) {
-            if (item.cancelled) return
+            if (item.stopped) return
             AppLog.w(TAG, "save failed", e)
             val msg = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
-            ui { item.saving = false; failItem(item, msg, keepPartial = true) }
+            ui { if (!item.stopped) failItem(item, msg, keepPartial = true) }
             return
         }
-        if (item.cancelled) {
-            delete(uri)
-            return
-        }
-        val size = item.disk
+        complete(item, uri, partial)
+    }
+
+    private fun complete(item: DownloadItem, uri: Uri, partial: File) {
         deleteQuiet(partial)
         ui {
-            if (item.cancelled || !items.contains(item)) {
-                delete(uri)
+            if (item.stopped || item !in items) {
+                closer.execute { delete(uri) }
                 return@ui
             }
             item.saving = false
             item.uri = uri
-            item.done = size
-            if (item.total <= 0) item.total = size
+            item.done = item.disk
+            if (item.total <= 0) item.total = item.disk
             item.status = DlStatus.DONE
             item.speed = 0L
             item.waitReason = null
@@ -626,56 +661,44 @@ class Downloads(private val context: Context) {
         }
     }
 
-    private fun saveToDownloads(item: DownloadItem, partial: File): Uri {
-        val (out, uri) = openOutput(item)
-        try {
-            out.use { o ->
-                FileInputStream(partial).use { input ->
-                    if (o is FileOutputStream) {
-                        val src = input.channel
-                        val dst = o.channel
-                        val size = src.size()
-                        var pos = 0L
-                        while (pos < size) {
-                            if (item.cancelled) throw IOException("Отменено")
-                            val n = src.transferTo(pos, minOf(COPY_CHUNK, size - pos), dst)
-                            if (n <= 0L) break
-                            pos += n
-                        }
-                        src.position(pos)
-                    }
-                    val buf = ByteArray(BUFFER_SIZE)
-                    while (true) {
-                        if (item.cancelled) throw IOException("Отменено")
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        o.write(buf, 0, n)
-                    }
+    private fun copyPartial(item: DownloadItem, partial: File, output: OutputStream) {
+        FileInputStream(partial).use { input ->
+            val src = input.channel
+            val size = src.size()
+            if (size != item.disk) throw IOException("Неполный временный файл")
+            var pos = 0L
+            if (output is FileOutputStream) {
+                val dst = output.channel
+                while (pos < size) {
+                    checkTransfer(item)
+                    val n = src.transferTo(pos, minOf(COPY_CHUNK, size - pos), dst)
+                    if (n <= 0L) break
+                    pos += n
                 }
+                if (pos == size) return
+                src.position(pos)
             }
-            markFinished(uri)
-            return uri
-        } catch (t: Throwable) {
-            delete(uri)
-            throw t
+            pumpDownload(input, output, ByteArray(BUFFER_SIZE), size - pos, { checkTransfer(item) }) { }
         }
     }
 
     private fun onInterrupted(item: DownloadItem, e: Exception) {
-        AppLog.w(TAG, "interrupted: ${item.name}", e)
+        AppLog.w(TAG, "interrupted: #${item.id}", e)
         val msg = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
         val have = item.partial?.takeIf { it.exists() }?.length() ?: 0L
-        val online = isOnline()
+        val online = isOnline(item)
         ui {
             if (item.cancelled || item.paused || item.resumePending) return@ui
             item.speed = 0L
-            item.done = have
+            item.done = if (item.validator == null) 0L else have
             if (item.url == null) {
                 failItem(item, msg, keepPartial = false)
                 return@ui
             }
-            if (have > item.lastProgressMark) item.failures = 0 else if (online) item.failures++
-            item.lastProgressMark = have
+            if (have > item.lastProgressMark && item.validator != null) {
+                item.lastProgressMark = have
+                item.failures = 0
+            } else if (online) item.failures++
             if (item.failures > MAX_FAILURES) {
                 failItem(item, msg, keepPartial = true)
                 return@ui
@@ -687,6 +710,7 @@ class Downloads(private val context: Context) {
     }
 
     private fun failItem(item: DownloadItem, msg: String, keepPartial: Boolean) {
+        item.opener = null
         item.error = msg
         item.status = DlStatus.FAILED
         item.speed = 0L
@@ -701,13 +725,17 @@ class Downloads(private val context: Context) {
 
     private fun scheduleRetry(item: DownloadItem) {
         main.removeCallbacksAndMessages(item)
-        if (!isOnline()) {
+        if (!isOnline(item)) {
             item.waitingForNet = true
             item.waitReason = "Ожидание сети"
+            if (!watchingNetwork) {
+                main.postAtTime({ if (item.waitingForNet && item.status == DlStatus.WAITING) scheduleRetry(item) },
+                    item, SystemClock.uptimeMillis() + 60_000L)
+            }
             return
         }
         item.waitingForNet = false
-        val delay = (2_000L shl minOf(item.failures, 4)).coerceAtMost(30_000L)
+        val delay = (1_000L shl item.failures.coerceIn(0, 5)).coerceAtMost(30_000L)
         item.waitReason = "Повторная попытка…"
         main.postAtTime(
             Runnable {
@@ -718,7 +746,11 @@ class Downloads(private val context: Context) {
         )
     }
 
-    private fun isOnline(): Boolean {
+    private fun isOnline(item: DownloadItem): Boolean {
+        // Локальные серверы на том же устройстве доступны и в авиарежиме.
+        when (item.url?.toUri()?.host?.lowercase(Locale.ROOT)) {
+            "localhost", "127.0.0.1", "[::1]", "::1" -> return true
+        }
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
         val net = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(net) ?: return false
@@ -737,6 +769,7 @@ class Downloads(private val context: Context) {
                     if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) main.post { resumeWaitingForNet() }
                 }
             })
+            watchingNetwork = true
         } catch (e: Exception) {
             AppLog.w(TAG, "network callback not registered", e)
         }
@@ -755,28 +788,34 @@ class Downloads(private val context: Context) {
 
     private val watchdog = object : Runnable {
         override fun run() {
-            val now = System.currentTimeMillis()
+            val now = SystemClock.elapsedRealtime()
+            // Следующая проверка — не раньше возможного зависания самого старого чтения.
+            var nextCheck = STALL_MS
             var any = false
             for (item in items.toList()) {
-                if (item.status != DlStatus.RUNNING || !item.running.get()) continue
+                if (item.status != DlStatus.RUNNING || !item.running.get() || item.publishing) continue
                 any = true
                 val s = item.input ?: continue
-                if (item.lastReadAt > 0 && now - item.lastReadAt > STALL_MS) {
+                val last = item.lastReadAt
+                if (last <= 0L) continue
+                val remaining = STALL_MS - (now - last)
+                if (remaining <= 0L) {
                     item.lastReadAt = now
                     closeAsync(s)
-                }
+                } else nextCheck = minOf(nextCheck, remaining)
             }
-            if (any) main.postDelayed(this, 5_000) else watchdogOn = false
+            if (any) main.postDelayed(this, nextCheck.coerceAtLeast(1_000L)) else watchdogOn = false
         }
     }
 
     private fun ensureWatchdog() {
         if (watchdogOn) return
         watchdogOn = true
-        main.postDelayed(watchdog, 5_000)
+        main.postDelayed(watchdog, STALL_MS)
     }
 
     private fun persist() {
+        serviceChanged?.invoke()
         if (persistQueued) return
         persistQueued = true
         main.postDelayed({
@@ -786,35 +825,19 @@ class Downloads(private val context: Context) {
     }
 
     private fun writeState() {
-        val text = try {
-            val arr = JSONArray()
-            for (d in items.toList()) {
-                if (d.isPrivate || d.status == DlStatus.CANCELLED) continue
-                if (arr.length() >= MAX_SAVED) break
-                arr.put(
-                    JSONObject()
-                        .put("id", d.id)
-                        .put("name", d.name)
-                        .put("mime", d.mime)
-                        .put("status", d.status.name)
-                        .put("total", d.total)
-                        .put("done", d.done)
-                        .put("url", d.url ?: "")
-                        .put("referrer", d.referrer ?: "")
-                        .put("validator", d.validator ?: "")
-                        .put("uri", d.uri?.toString() ?: "")
-                        .put("error", d.error ?: "")
-                        .put("startedAt", d.startedAt)
-                        .put("finishedAt", d.finishedAt),
-                )
-            }
-            arr.toString()
-        } catch (e: Exception) {
-            AppLog.w(TAG, "state not saved", e)
-            return
-        }
+        val snapshot = items.asSequence().filterNot { it.isPrivate || it.status == DlStatus.CANCELLED }
+            .take(MAX_SAVED).map { SavedDownload(it) }.toList()
         val seq = writeSeq.incrementAndGet()
-        if (!AppExecutors.tryExecute { writeStateFile(text, seq) }) writeStateFile(text, seq)
+        val save = {
+            try {
+                val arr = JSONArray()
+                snapshot.forEach { arr.put(it.toJson()) }
+                writeStateFile(arr.toString(), seq)
+            } catch (e: Exception) {
+                AppLog.w(TAG, "state not saved", e)
+            }
+        }
+        if (!AppExecutors.tryExecute(save)) closer.execute(save)
     }
 
     private fun writeStateFile(text: String, seq: Int) {
@@ -834,7 +857,9 @@ class Downloads(private val context: Context) {
         }
     }
 
-    private fun restore() {
+    private fun readSaved(): List<DownloadItem> {
+        val saved = ArrayList<DownloadItem>()
+        val seen = HashSet<Int>()
         val keep = HashSet<String>()
         var maxId = nextId.get() - 1
         try {
@@ -844,12 +869,13 @@ class Downloads(private val context: Context) {
                     try {
                         val o = arr.getJSONObject(i)
                         val id = o.getInt("id")
+                        if (id !in 1000 until Int.MAX_VALUE || !seen.add(id)) continue
                         val item = DownloadItem(id, o.getString("name"), o.getString("mime"))
                         item.total = o.optLong("total", -1L)
                         item.url = o.optString("url").ifEmpty { null }
                         item.referrer = o.optString("referrer").ifEmpty { null }
                         item.validator = o.optString("validator").ifEmpty { null }
-                        item.uri = o.optString("uri").ifEmpty { null }?.let { Uri.parse(it) }
+                        item.uri = o.optString("uri").ifEmpty { null }?.let { it.toUri() }
                         item.error = o.optString("error").ifEmpty { null }
                         item.startedAt = o.optLong("startedAt", System.currentTimeMillis())
                         item.finishedAt = o.optLong("finishedAt", 0L)
@@ -886,7 +912,7 @@ class Downloads(private val context: Context) {
                             DlStatus.CANCELLED -> continue
                         }
                         if (id > maxId) maxId = id
-                        items.add(item)
+                        saved.add(item)
                     } catch (e: Exception) {
                         AppLog.w(TAG, "skipped broken saved item #$i", e)
                     }
@@ -897,7 +923,7 @@ class Downloads(private val context: Context) {
         }
         nextId.set(maxId + 1)
         runCatching { partialDir.listFiles()?.forEach { if (it.name !in keep) it.delete() } }
-        main.post { items.filter { it.status == DlStatus.WAITING }.forEach { scheduleRetry(it) } }
+        return saved
     }
 
     fun openPageIntent(): PendingIntent = PendingIntent.getActivity(
@@ -912,7 +938,7 @@ class Downloads(private val context: Context) {
         if (Build.VERSION.SDK_INT < 33) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
         if (prefs.getBoolean("notif_asked", false)) return
-        prefs.edit().putBoolean("notif_asked", true).apply()
+        prefs.edit { putBoolean("notif_asked", true) }
         requestNotifications?.let { launch -> main.post { launch() } }
     }
 
@@ -928,12 +954,15 @@ class Downloads(private val context: Context) {
 
     private fun closeAsync(stream: InputStream?) {
         if (stream == null) return
-        Thread({ runCatching { stream.close() } }, "hrips-download-close").apply { isDaemon = true }.start()
+        closer.execute { runCatching { stream.close() } }
     }
 
     private fun deliverDone(item: DownloadItem) {
         val callback = item.onDone ?: return
-        if (item.doneDelivered.compareAndSet(false, true)) main.post(callback)
+        if (item.doneDelivered.compareAndSet(false, true)) {
+            item.onDone = null // не удерживать закрытый Tab / GeckoSession в истории загрузок
+            main.post(callback)
+        }
     }
 
     private fun notifyFinished(item: DownloadItem) {
@@ -950,51 +979,61 @@ class Downloads(private val context: Context) {
             .setContentIntent(openPageIntent())
             .setAutoCancel(true)
             .build()
-        context.getSystemService(NotificationManager::class.java).notify(item.id, n)
+        runCatching { context.getSystemService(NotificationManager::class.java).notify(item.id, n) }
     }
 
-    private fun openInChosenFolder(item: DownloadItem): Pair<OutputStream, Uri>? {
-        val tree = prefs.getString("dl_tree", null)?.let { Uri.parse(it) } ?: return null
+    private fun createInChosenFolder(item: DownloadItem): Uri? {
+        val tree = prefs.getString("dl_tree", null)?.let(Uri::parse) ?: return null
         return try {
             val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-            val doc = DocumentsContract.createDocument(
+            DocumentsContract.createDocument(
                 context.contentResolver, parent, item.mime.ifBlank { "application/octet-stream" }, item.name,
-            ) ?: return null
-            val out = context.contentResolver.openOutputStream(doc)
-            if (out == null) {
-                runCatching { DocumentsContract.deleteDocument(context.contentResolver, doc) }
-                null
-            } else out to doc
+            )
         } catch (e: Exception) {
             AppLog.w(TAG, "chosen folder unavailable", e)
             null
         }
     }
 
-    private fun openOutput(item: DownloadItem): Pair<OutputStream, Uri> {
-        openInChosenFolder(item)?.let { return it }
+    private fun createPending(item: DownloadItem): Uri {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, item.name)
             put(MediaStore.Downloads.MIME_TYPE, item.mime)
             put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
             put(MediaStore.Downloads.IS_PENDING, 1)
-            put(MediaStore.Downloads.DATE_EXPIRES, (System.currentTimeMillis() / 1000L) + PENDING_EXPIRY_SECONDS)
+            put(MediaStore.Downloads.DATE_EXPIRES, System.currentTimeMillis() / 1000L + PENDING_EXPIRY_SECONDS)
         }
-        val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        return context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IllegalStateException("Система не создала файл в Загрузках")
-        return try {
-            val out = context.contentResolver.openOutputStream(uri)
-                ?: throw IllegalStateException("Не удалось открыть файл для записи")
-            out to uri
-        } catch (t: Throwable) {
-            runCatching { context.contentResolver.delete(uri, null, null) }
-            throw t
+    }
+
+    /** Провайдер может создать документ, а затем не открыть или не закрыть его — убрать и этот файл. */
+    private fun writeOutput(item: DownloadItem, write: (OutputStream) -> Unit): Uri {
+        var uri = createInChosenFolder(item) ?: createPending(item)
+        while (true) {
+            var opened = false
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    opened = true
+                    write(out)
+                } ?: throw IOException("Не удалось открыть файл для записи")
+                checkTransfer(item)
+                markFinished(uri)
+                return uri
+            } catch (e: Throwable) {
+                delete(uri)
+                if (opened || item.stopped || uri.authority == MediaStore.AUTHORITY || e !is Exception) throw e
+                uri = createPending(item)
+            }
         }
     }
 
     private fun markFinished(uri: Uri) {
         if (uri.scheme == "content" && uri.authority == MediaStore.AUTHORITY) {
-            val v = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+            val v = ContentValues().apply {
+                put(MediaStore.Downloads.IS_PENDING, 0)
+                putNull(MediaStore.Downloads.DATE_EXPIRES)
+            }
             val updated = context.contentResolver.update(uri, v, null, null)
             if (updated != 1) error("Не удалось завершить файл в Загрузках")
         }
@@ -1062,7 +1101,7 @@ class Downloads(private val context: Context) {
                 ?.let { runCatching { Uri.decode(it.groupValues[1].trim()) }.getOrNull() }
                 ?: CONTENT_DISPOSITION_FILENAME.find(d)?.groupValues?.get(1)?.trim()
         }
-        val raw = listOf(fromHeader, Uri.parse(uri).lastPathSegment).firstOrNull { !it.isNullOrBlank() } ?: "download"
+        val raw = listOf(fromHeader, uri.toUri().lastPathSegment).firstOrNull { !it.isNullOrBlank() } ?: "download"
         return sanitizeFilename(raw, mime)
     }
 
@@ -1078,7 +1117,6 @@ class Downloads(private val context: Context) {
         private const val REQUEST_OPEN_PAGE = 7
         private const val BUFFER_SIZE = 256 * 1024
         private const val COPY_CHUNK = 8L * 1024 * 1024
-        private const val UI_TICK_NS = 250_000_000L
         private const val PENDING_EXPIRY_SECONDS = 24L * 60L * 60L
         private const val MAX_PENDING = 16
         private const val MAX_SAVED = 200

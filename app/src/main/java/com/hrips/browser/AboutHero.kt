@@ -35,7 +35,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.res.painterResource
@@ -86,7 +86,7 @@ internal fun AboutHero(app: HripsApp, version: String, gecko: String) {
                 DeviceMock(app, spec, deviceW, deviceH)
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    if (version.isBlank()) "hrips" else "hrips $version",
+                    if (version.isBlank()) "panda" else "panda $version",
                     style = MaterialTheme.typography.titleLarge,
                     color = cs.onSurface,
                     textAlign = TextAlign.Center,
@@ -142,7 +142,7 @@ private fun DeviceMock(app: HripsApp, spec: DeviceSpec, width: Dp, height: Dp) {
 
 @Composable
 private fun MiniStart(app: HripsApp, spec: DeviceSpec, sw: Dp) {
-    val vw = LocalConfiguration.current.screenWidthDp.dp
+    val vw = LocalWindowInfo.current.containerDpSize.width
     val holeAspect = (spec.right - spec.left) * spec.aspect / (spec.bottom - spec.top)
     val vh = vw / holeAspect
     val scale = sw.value / vw.value
@@ -176,7 +176,7 @@ private fun MiniStart(app: HripsApp, spec: DeviceSpec, sw: Dp) {
 private fun MiniStartContent(app: HripsApp, modifier: Modifier = Modifier) {
     StartPage(
         store = app.store,
-        wallpaper = app.wallpaper.image,
+        wallpaper = app.wallpaper.current(),
         onOpen = {},
         onSearch = {},
         onScanQr = {},
@@ -227,7 +227,7 @@ private fun MiniTabletScreen(app: HripsApp, width: Dp) {
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bs = 36.dp
     val toolbar = status + 40.dp + 12.dp
-    val wallpaper = app.wallpaper.image
+    val wallpaper = app.wallpaper.current()
     Box(Modifier.fillMaxSize().background(cs.surface)) {
         if (wallpaper != null) WallpaperBackdrop(wallpaper)
         MiniStartContent(app, Modifier.padding(top = toolbar))

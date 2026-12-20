@@ -241,7 +241,13 @@ class MainActivity : ComponentActivity() {
         val tab = browser.tabs.getOrNull(browser.currentIndex) ?: return
         if (tab.fullscreen && hrips.media.isPlaying) {
             try {
-                enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+                val bounds = android.graphics.Rect()
+                val builder = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .setAutoEnterEnabled(false) // решаем при уходе, с учётом fullscreen и текущего воспроизведения
+                    .setSeamlessResizeEnabled(true)
+                if (window.decorView.getGlobalVisibleRect(bounds)) builder.setSourceRectHint(bounds)
+                enterPictureInPictureMode(builder.build())
             } catch (e: Exception) {
                 Log.w("MainActivity", "picture-in-picture unavailable", e)
             }
@@ -252,18 +258,19 @@ class MainActivity : ComponentActivity() {
         val siteId = intent?.getIntExtra(SiteNotifications.EXTRA_ID, -1) ?: -1
         if (siteId >= 0) {
             hrips.siteNotifications.clicked(siteId, browser, intent?.getStringExtra(SiteNotifications.EXTRA_SOURCE))
+            browser.requestedDestination = BrowserDestination.PAGE
             return
         }
         if (intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         if (intent?.action == Downloads.ACTION_OPEN_PAGE) {
-            hrips.downloads.pageRequested = true
+            browser.requestedDestination = BrowserDestination.DOWNLOADS
             return
         }
         if (IncomingIntents.isLocalFile(intent)) {
             if (!AppExecutors.tryExecute {
                 val url = IncomingIntents.resolve(applicationContext, intent)
                 mainHandler.post {
-                    if (url != null) browser.newTab(url, returnToPrevious = false)
+                    if (url != null) browser.openIncoming(url)
                     else Notices.show("Не удалось открыть файл")
                 }
             }) {
@@ -271,8 +278,7 @@ class MainActivity : ComponentActivity() {
             }
         } else {
             IncomingIntents.resolve(this, intent)?.let {
-                val tab = browser.newTab(it, returnToPrevious = false)
-                if (IncomingIntents.isFromOtherApp(this, intent)) tab.fromApp = true
+                browser.openIncoming(it, fromApp = IncomingIntents.isFromOtherApp(this, intent))
             }
         }
     }

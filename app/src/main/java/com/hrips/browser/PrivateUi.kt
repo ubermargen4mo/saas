@@ -43,8 +43,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,6 +56,15 @@ import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.PanZoomController
 
 class HripsGeckoView(context: Context) : GeckoView(context) {
+    private var texture = false
+
+    // SurfaceView is cheaper but its pixels bypass the app's display list. Switch only when necessary.
+    fun useGlassBackend(enabled: Boolean) {
+        if (texture == enabled) return
+        setViewBackend(if (enabled) BACKEND_TEXTURE_VIEW else BACKEND_SURFACE_VIEW)
+        texture = enabled
+    }
+
     var incognito = false
 
     var onSearchText: ((String) -> Unit)? = null
@@ -86,6 +95,9 @@ class HripsGeckoView(context: Context) : GeckoView(context) {
     }
 
     fun release() {
+        downId++ // запоздавший ответ Gecko не должен включать жест на другой странице
+        pullAllowed = false
+        pulling = false
         val released = releaseSession() ?: return
         if (selection != null && released.selectionActionDelegate === selection) {
             released.selectionActionDelegate = null
@@ -97,6 +109,9 @@ class HripsGeckoView(context: Context) : GeckoView(context) {
         if (incognito) outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         return connection
     }
+
+    // При обычном нажатии жест полностью обрабатывает Gecko. Собственный распознаватель забирает только свайп.
+    override fun performClick(): Boolean = super.performClick()
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
@@ -119,6 +134,16 @@ class HripsGeckoView(context: Context) : GeckoView(context) {
                     return true
                 }
             }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                downId++
+                pullAllowed = false
+                if (pulling) {
+                    pulling = false
+                    onPull?.invoke(0f)
+                    onPullRelease?.invoke(0f)
+                    return true
+                }
+            }
             MotionEvent.ACTION_MOVE -> {
                 if (pulling) {
                     onPull?.invoke(max(0f, event.y - downY))
@@ -136,10 +161,14 @@ class HripsGeckoView(context: Context) : GeckoView(context) {
                         onPull?.invoke(dy)
                         return true
                     }
-                    if (dy < -slop) pullAllowed = false
+                    if (dy < -slop || (dx > slop && dx > dy)) {
+                        downId++
+                        pullAllowed = false
+                    }
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                downId++
                 if (pulling) {
                     val distance = if (event.actionMasked == MotionEvent.ACTION_UP) max(0f, event.y - downY) else 0f
                     pulling = false
@@ -174,7 +203,7 @@ fun PrivateStartPage(
 ) {
     val cs = MaterialTheme.colorScheme
     val bottomSpace = if (isWideWindow()) 0.dp else
-        HripsLayout.phoneIslandSpace(HripsLayout.phoneBarButton(LocalConfiguration.current.screenWidthDp)) +
+        HripsLayout.phoneIslandSpace(HripsLayout.phoneBarButton(LocalWindowInfo.current.containerDpSize.width.value.toInt())) +
             WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     BoxWithConstraints(modifier.fillMaxSize().background(cs.surface)) {
         val viewport = maxHeight
