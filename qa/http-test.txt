@@ -1,0 +1,7 @@
+# hrips, локальный HTTP-стенд 127.0.0.1:8766; первый release x86_64.
+127.0.0.1 - - [13/Dec/2026 11:13:35] Range='' If-Range=''
+127.0.0.1 - - [13/Dec/2026 11:13:35] "GET /sample.bin HTTP/1.1" 200 -
+127.0.0.1 - - [13/Dec/2026 11:14:23] Range='' If-Range=''
+127.0.0.1 - - [13/Dec/2026 11:14:23] "GET /interrupt.bin HTTP/1.1" 200 -
+127.0.0.1 - - [13/Dec/2026 11:14:40] Range='bytes=1048576-' If-Range='"hrips-demo-v1"'
+127.0.0.1 - - [13/Dec/2026 11:14:40] "GET /interrupt.bin HTTP/1.1" 206 -

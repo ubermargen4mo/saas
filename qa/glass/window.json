@@ -1,0 +1,22 @@
+{
+  "original": [
+    "Blur supported on device: true\nBlur enabled: true",
+    [
+      "mAttrs={(0,0)(fillxfill) gr=CENTER sim={adjust=nothing} layoutInDisplayCutoutMode=always ty=APPLICATION fmt=TRANSPARENT wanim=0x10302ff surfaceInsets=Rect(48, 48 - 48, 48) blurBehindRadius=8",
+      "fl=DIM_BEHIND BLUR_BEHIND LAYOUT_IN_SCREEN LAYOUT_INSET_DECOR SPLIT_TOUCH HARDWARE_ACCELERATED DRAWS_SYSTEM_BAR_BACKGROUNDS"
+    ]
+  ],
+  "disabled": [
+    "Blur supported on device: true\nBlur enabled: false",
+    [
+      "mAttrs={(0,0)(fillxfill) gr=CENTER sim={adjust=nothing} layoutInDisplayCutoutMode=always ty=APPLICATION fmt=TRANSPARENT wanim=0x10302ff surfaceInsets=Rect(48, 48 - 48, 48) blurBehindRadius=8"
+    ]
+  ],
+  "restored": [
+    "Blur supported on device: true\nBlur enabled: true",
+    [
+      "mAttrs={(0,0)(fillxfill) gr=CENTER sim={adjust=nothing} layoutInDisplayCutoutMode=always ty=APPLICATION fmt=TRANSPARENT wanim=0x10302ff surfaceInsets=Rect(48, 48 - 48, 48) blurBehindRadius=8",
+      "fl=DIM_BEHIND BLUR_BEHIND LAYOUT_IN_SCREEN LAYOUT_INSET_DECOR SPLIT_TOUCH HARDWARE_ACCELERATED DRAWS_SYSTEM_BAR_BACKGROUNDS"
+    ]
+  ]
+}
