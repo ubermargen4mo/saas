@@ -1,15 +1,28 @@
 name: Build APK
 
-# Никаких автоматических запусков: только Actions → Build APK → Run workflow.
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish release for OTA updates
+        type: boolean
+        default: true
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: hrips-apk-release
+  cancel-in-progress: false
 
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch' && (!inputs.publish || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
+
+    env:
+      PUBLISH: ${{ inputs.publish == true }}
+
     steps:
       - uses: actions/checkout@v7
         with:
@@ -34,7 +47,29 @@ jobs:
       - name: Fetch uBlock Origin
         run: bash scripts/prepare-ublock.sh
 
-      - name: Build APK
+      - name: Restore signing key
+        if: env.PUBLISH == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/hrips.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/hrips.jks" >> "$GITHUB_ENV"
+          else
+            echo '::error::Cannot publish without KEYSTORE_BASE64.'
+            exit 1
+          fi
+
+      - name: Build signed release APK
+        if: env.PUBLISH == 'true'
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease --stacktrace
+
+      - name: Build test APK
+        if: env.PUBLISH != 'true'
         run: gradle assembleRelease --stacktrace
 
       - uses: actions/upload-artifact@v7
@@ -43,3 +78,31 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish release for OTA updates
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_CERT_SHA256: 084e24e3b29ad8d594c4c702b63a95351fa6e2b8cc8a57c2cf11dcfd81b62e98
+        run: |
+          set -euo pipefail
+          SHA=$(git rev-parse HEAD)
+          [ "$SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" ]
+
+          N=${{ github.run_number }}
+          VER="1.$((N / 100)).$((N % 100))"
+
+          cp "$(ls app/build/outputs/apk/release/*.apk | head -1)" "hrips-$VER.apk"
+
+          ACTUAL_CERT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "hrips-$VER.apk" | awk '/^Signer #1 certificate SHA-256 digest: /{print $NF}')
+
+          EXPECTED_CERT=$(printf '%s' "$RELEASE_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+
+          if ! [[ "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ ]] || [ "$ACTUAL_CERT" != "$EXPECTED_CERT" ]; then
+            echo '::error::The APK signer does not match the published release certificate.'
+            exit 1
+          fi
+
+          awk '/^## /{n++} n==1' CHANGES.md > notes.md || echo "Build $VER" > notes.md
+
+          gh release create "build-${{ github.run_number }}" "hrips-$VER.apk" --target "$SHA" --title "panda $VER" --notes-file notes.md --latest
