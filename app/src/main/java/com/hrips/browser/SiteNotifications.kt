@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.Manifest
 import android.app.Application
 import android.app.Notification
@@ -61,7 +62,7 @@ class SiteNotifications(private val app: Application) {
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val host = n.source?.let { Uri.parse(it).host ?: it }
+        val host = n.source?.let { it.toUri().host ?: it }
         val notification = Notification.Builder(app, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(n.title.orEmpty().ifBlank { host ?: "Сайт" })
@@ -97,7 +98,7 @@ class SiteNotifications(private val app: Application) {
     }
 
     private fun openSource(source: String?, browser: Browser) {
-        val uri = source?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return
+        val uri = source?.let { runCatching { it.toUri() }.getOrNull() } ?: return
         if (uri.scheme != "https" && uri.scheme != "http") return
         val key = siteKey(source) ?: return
         if (browser.tabs.any { it.siteHost() == key }) browser.focusSite(source)

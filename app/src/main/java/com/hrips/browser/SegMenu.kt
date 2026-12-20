@@ -4,32 +4,26 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Rect
@@ -37,14 +31,12 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
@@ -61,73 +53,46 @@ internal class MenuEntry(
 )
 
 internal object SegMenuSpec {
-    val Width = 231.dp
-    val RowHeight = 36.dp
-    val ItemGap = 3.dp
-    val Big = 18.dp
-    val Small = 6.dp
-    val PlatePad = 8.dp
-    val PlateRadius = 26.dp
-    val GroupGap = 8.dp
+    val Width = 296.dp
+    val GroupGap = 10.dp
     val ShadowPad = 14.dp
-    val AnchorGap = 15.dp
+    val AnchorGap = 10.dp
     val ScreenMargin = 12.dp
 }
 
+/**
+ * Every anchored menu: an optional header and row of tiles, then each group as its own rounded island.
+ * Dangerous commands get an island of their own, tinted.
+ */
 @Composable
-private fun SegRow(e: MenuEntry, corners: Corners) {
+internal fun SegMenuColumn(
+    groups: List<List<MenuEntry>>,
+    modifier: Modifier = Modifier,
+    header: (@Composable () -> Unit)? = null,
+    quick: List<MenuEntry> = emptyList(),
+    onQuickDone: () -> Unit = {},
+) {
     val cs = MaterialTheme.colorScheme
-    PressSurface(
-        onClick = e.onClick,
-        corners = corners,
-        color = cs.surfaceContainerHigh,
-        contentColor = if (e.danger) cs.error else cs.onSurface,
-        pressedCorner = SegMenuSpec.Big,
-        pressScale = 0.985f,
-        modifier = Modifier.fillMaxWidth().height(SegMenuSpec.RowHeight).alpha(if (e.enabled) 1f else 0.4f),
-        enabled = e.enabled,
-    ) {
-        Row(
-            Modifier.fillMaxSize().padding(start = 16.dp, end = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(e.icon, null, Modifier.size(20.dp), tint = if (e.danger) cs.error else cs.onSurface)
-            Spacer(Modifier.width(12.dp))
-            Text(
-                e.label,
-                Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-            )
-            if (e.checked) {
-                Icon(HripsIcons.Check, null, Modifier.size(18.dp), tint = cs.primary)
-            } else if (e.submenu) {
-                Icon(HripsIcons.ChevronForward.variant(1.8f, 12f / 13f), null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun SegMenuColumn(groups: List<List<MenuEntry>>, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(SegMenuSpec.PlateRadius),
-        color = cs.surfaceContainer,
-        contentColor = cs.onSurface,
-        shadowElevation = 8.dp,
-        border = BorderStroke(0.5.dp, cs.onSurface.copy(alpha = 0.10f)),
-    ) {
+    FloatingPlate(modifier) {
         Column(
-            Modifier.width(SegMenuSpec.Width).heightIn(max = 440.dp).verticalScroll(rememberScrollState()).padding(SegMenuSpec.PlatePad),
-            verticalArrangement = Arrangement.spacedBy(SegMenuSpec.GroupGap),
+            Modifier.width(SegMenuSpec.Width).heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            groups.filter { it.isNotEmpty() }.forEach { g ->
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(SegMenuSpec.ItemGap)) {
-                    g.forEachIndexed { i, e ->
-                        SegRow(e, segCorners(g.size, 1, i, SegMenuSpec.Big, SegMenuSpec.Small))
+            if (header != null) {
+                Box(Modifier.padding(start = 2.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)) { header() }
+            }
+            if (quick.isNotEmpty()) QuickTiles(quick, onQuickDone)
+            groups.filter { it.isNotEmpty() }.forEach { group ->
+                val danger = group.all { it.danger }
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                        .background(if (danger) destructiveInk(cs).copy(alpha = 0.09f) else menuTint(cs)),
+                ) {
+                    group.forEach { item ->
+                        ActionLine(
+                            item.icon, item.label, enabled = item.enabled, danger = item.danger,
+                            checked = item.checked, submenu = item.submenu, onClick = item.onClick,
+                        )
                     }
                 }
             }
@@ -217,7 +182,7 @@ internal fun SegMenuPopup(
             Modifier.padding(SegMenuSpec.ShadowPad).graphicsLayer {
                 val p = progress.value
                 transformOrigin = origin
-                val sc = 0.6f + 0.4f * p
+                val sc = 0.9f + 0.1f * p
                 scaleX = sc
                 scaleY = sc
                 alpha = (p * 1.8f).coerceIn(0f, 1f)

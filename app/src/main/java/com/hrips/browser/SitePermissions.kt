@@ -1,5 +1,7 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
+import androidx.core.content.edit
 import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.mutableStateListOf
@@ -10,7 +12,7 @@ class SitePermissions(context: Context) {
     class Saved(val origin: String, val kind: String, val allowed: Boolean) {
         val host: String
             get() = runCatching {
-                val uri = Uri.parse(origin)
+                val uri = origin.toUri()
                 val value = uri.host?.takeIf { it.isNotBlank() } ?: return@runCatching null
                 val port = uri.port.takeIf { it != -1 }?.let { ":$it" }.orEmpty()
                 value + port
@@ -43,7 +45,7 @@ class SitePermissions(context: Context) {
         val key = normalizeOrigin(origin)
         saved.firstOrNull { it.origin == key && it.kind == kind }?.let { return it.allowed }
 
-        val host = Uri.parse(key).host ?: return null
+        val host = key.toUri().host ?: return null
         return saved.firstOrNull { it.origin == legacyKey(host) && it.kind == kind }?.allowed
     }
 
@@ -59,7 +61,7 @@ class SitePermissions(context: Context) {
 
     private fun removeSaved(origin: String, kind: String): String {
         val key = normalizeOrigin(origin)
-        val host = Uri.parse(key).host
+        val host = key.toUri().host
         saved.removeAll {
             it.kind == kind && (it.origin == key || (host != null && it.origin == legacyKey(host)))
         }
@@ -74,7 +76,7 @@ class SitePermissions(context: Context) {
     private fun save() {
         val arr = JSONArray()
         saved.forEach { arr.put(JSONObject().put("h", it.origin).put("k", it.kind).put("a", it.allowed)) }
-        prefs.edit().putString("sitePerms", arr.toString()).apply()
+        prefs.edit { putString("sitePerms", arr.toString()) }
     }
 
     companion object {
@@ -90,7 +92,7 @@ class SitePermissions(context: Context) {
 
         private fun legacyKey(host: String) = "$LEGACY_PREFIX${host.trim().lowercase().removePrefix("www.")}"
 
-        private fun normalizeOrigin(raw: String): String = Uri.parse(raw.trim()).webOrigin() ?: raw.trim().lowercase()
+        private fun normalizeOrigin(raw: String): String = raw.trim().toUri().webOrigin() ?: raw.trim().lowercase()
     }
 }
 

@@ -3,18 +3,19 @@ package com.hrips.browser
 import android.content.Context
 import android.net.Uri
 import android.util.JsonWriter
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
-import java.io.FileOutputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -48,14 +49,17 @@ private fun readTabRootFile(file: java.io.File): JSONObject? = runCatching {
     JSONObject(file.readText(Charsets.UTF_8))
 }.getOrNull()
 
-private fun readBestTabRoot(dir: java.io.File): JSONObject? =
-    listOf(java.io.File(dir, TABS_FILE), java.io.File(dir, "$TABS_FILE.tmp"), java.io.File(dir, "$TABS_FILE.bak"))
-        .mapNotNull { f ->
-            readTabRootFile(f)?.takeIf {
-                it.optInt("schema", 0) in 1..TAB_SCHEMA_VERSION && it.optJSONArray("tabs") != null
-            }
-        }
-        .maxByOrNull { it.optLong("savedAt", 0L) }
+private fun readBestTabRoot(dir: java.io.File): JSONObject? {
+    fun valid(name: String) = readTabRootFile(java.io.File(dir, name))?.takeIf {
+        it.optInt("schema", 0) in 1..TAB_SCHEMA_VERSION && it.optJSONArray("tabs") != null
+    }
+    // .bak создаётся только из предыдущего основного файла, и обычно весит почти столько же.
+    // Не читаем и не разбираем его на каждом холодном старте. Незавершённую .tmp проверяем отдельно.
+    val main = valid(TABS_FILE)
+    val tmp = valid("$TABS_FILE.tmp")
+    if (main == null) return tmp ?: valid("$TABS_FILE.bak")
+    return if (tmp != null && tmp.optLong("savedAt") > main.optLong("savedAt")) tmp else main
+}
 
 internal object TabRootPrefetch {
     private var task: java.util.concurrent.FutureTask<JSONObject?>? = null
@@ -93,11 +97,11 @@ const val THEME_MODE_DARK = 2
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("hrips", Context.MODE_PRIVATE)
 
-    private fun put(key: String, value: Boolean) = prefs.edit().putBoolean(key, value).apply()
-    private fun put(key: String, value: Int) = prefs.edit().putInt(key, value).apply()
-    private fun put(key: String, value: Long) = prefs.edit().putLong(key, value).apply()
-    private fun put(key: String, value: String) = prefs.edit().putString(key, value).apply()
-    private fun removePref(key: String) = prefs.edit().remove(key).apply()
+    private fun put(key: String, value: Boolean) = prefs.edit { putBoolean(key, value) }
+    private fun put(key: String, value: Int) = prefs.edit { putInt(key, value) }
+    private fun put(key: String, value: Long) = prefs.edit { putLong(key, value) }
+    private fun put(key: String, value: String) = prefs.edit { putString(key, value) }
+    private fun removePref(key: String) = prefs.edit { remove(key) }
     private fun putStrings(key: String, list: List<String>) = put(key, JSONArray(list.toList()).toString())
     private fun readStrings(key: String): List<String> = runCatching {
         val arr = JSONArray(prefs.getString(key, "[]"))
@@ -141,6 +145,40 @@ class Store(context: Context) {
 
     var suggestionsOn by mutableStateOf(prefs.getBoolean("suggest", true))
         private set
+
+    internal var glass by mutableStateOf(
+        GlassStyle(
+            enabled = prefs.getBoolean("bar_glass", false),
+            // New keys in 1.0.4: the refracting glass starts from its own defaults, not the old frosted ones.
+            transparency = prefs.getInt("bar_clear2", GlassStyle().transparency),
+            blurDp = prefs.getInt("bar_blur2", GlassStyle().blurDp),
+            shine = prefs.getBoolean("bar_shine", true),
+            tabsFirst = prefs.getBoolean("bar_tabs_first", false),
+            keepExpanded = prefs.getBoolean("bar_keep_expanded", false),
+            refraction = prefs.getInt("bar_refraction", GlassStyle().refraction),
+            dispersion = prefs.getInt("bar_dispersion", GlassStyle().dispersion),
+            panels = prefs.getBoolean("bar_panels", false),
+        ).normalized().also { PanelGlass.on = it.glassPanels },
+    )
+        private set
+
+    internal fun updateGlass(style: GlassStyle) {
+        val value = style.normalized()
+        if (glass == value) return
+        glass = value
+        PanelGlass.on = value.glassPanels
+        prefs.edit {
+            putBoolean("bar_glass", value.enabled)
+            putInt("bar_clear2", value.transparency)
+            putInt("bar_blur2", value.blurDp)
+            putInt("bar_refraction", value.refraction)
+            putInt("bar_dispersion", value.dispersion)
+            putBoolean("bar_panels", value.panels)
+            putBoolean("bar_shine", value.shine)
+            putBoolean("bar_tabs_first", value.tabsFirst)
+            putBoolean("bar_keep_expanded", value.keepExpanded)
+        }
+    }
 
     var themeSeed by mutableIntStateOf(prefs.getInt("theme_seed", THEME_AUTO))
         private set
@@ -247,7 +285,7 @@ class Store(context: Context) {
 
     fun updateDlTree(uri: String?) {
         dlTree = uri
-        prefs.edit().apply { if (uri == null) remove("dl_tree") else putString("dl_tree", uri) }.apply()
+        prefs.edit { if (uri == null) remove("dl_tree") else putString("dl_tree", uri) }
     }
 
     var tabsStyle by mutableIntStateOf(prefs.getInt("tabs_style", TABS_STYLE_STRIP).coerceIn(TABS_STYLE_STRIP, TABS_STYLE_INLINE))
@@ -267,6 +305,28 @@ class Store(context: Context) {
 
     var tabsOverride by mutableStateOf<Boolean?>(null)
         private set
+
+    // Сетка ярлыков главной, отдельно для узкого окна (телефон) и широкого (планшет).
+    var dialPhoneCols by mutableIntStateOf(dialColsOrDefault(prefs.getInt("dial_phone_cols", DIAL_PHONE_DEFAULT_COLS), tablet = false))
+        private set
+    var dialPhoneSize by mutableIntStateOf(prefs.getInt("dial_phone_size", DIAL_MEDIUM).coerceIn(DIAL_SMALL, DIAL_LARGE))
+        private set
+    var dialTabletCols by mutableIntStateOf(dialColsOrDefault(prefs.getInt("dial_tablet_cols", DIAL_AUTO), tablet = true))
+        private set
+    var dialTabletSize by mutableIntStateOf(prefs.getInt("dial_tablet_size", DIAL_MEDIUM).coerceIn(DIAL_SMALL, DIAL_LARGE))
+        private set
+
+    fun updateDialCols(tablet: Boolean, cols: Int) {
+        val v = dialColsOrDefault(cols, tablet)
+        if (tablet) dialTabletCols = v else dialPhoneCols = v
+        put(if (tablet) "dial_tablet_cols" else "dial_phone_cols", v)
+    }
+
+    fun updateDialSize(tablet: Boolean, size: Int) {
+        val v = size.coerceIn(DIAL_SMALL, DIAL_LARGE)
+        if (tablet) dialTabletSize = v else dialPhoneSize = v
+        put(if (tablet) "dial_tablet_size" else "dial_phone_size", v)
+    }
 
     fun updateTabsPos(v: Int) {
         tabsPos = v
@@ -330,12 +390,12 @@ class Store(context: Context) {
     // commit, а не apply: отметка должна лечь на диск до того, как процесс завершится.
     @android.annotation.SuppressLint("ApplySharedPref")
     fun markExitClearPending(mask: Int) {
-        prefs.edit().putInt("exit_clear_pending", mask).commit()
+        prefs.edit(commit = true) { putInt("exit_clear_pending", mask) }
     }
 
     @android.annotation.SuppressLint("ApplySharedPref")
     fun finishExitClear() {
-        prefs.edit().remove("exit_clear_pending").commit()
+        prefs.edit(commit = true) { remove("exit_clear_pending") }
     }
 
     /** Главный выключатель уведомлений сайтов: выключен — сайты не спрашивают разрешение, уведомления и push не показываются. */
@@ -393,7 +453,8 @@ class Store(context: Context) {
     val startupFailures: Int = prefs.getInt("startup_failures", 0)
 
     fun markStartupBegin() {
-        prefs.edit().putInt("startup_failures", startupFailures + 1).commit()
+        // SharedPreferences меняет значение в памяти немедленно, запись не тормозит первый кадр.
+        put("startup_failures", startupFailures + 1)
     }
 
     fun markStartupStable() {
@@ -508,12 +569,12 @@ class Store(context: Context) {
         tabGroups.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name).put("icon", it.icon)) }
         val of = JSONObject()
         tabGroupOf.forEach { (k, v) -> of.put(k, v) }
-        prefs.edit()
-            .putString("tab_groups", arr.toString())
-            .putString("tab_group_of", of.toString())
-            .putString("tab_group_personal_name", personalName)
-            .putInt("tab_group_personal_icon", personalIcon)
-            .apply()
+        prefs.edit {
+            putString("tab_groups", arr.toString())
+            putString("tab_group_of", of.toString())
+            putString("tab_group_personal_name", personalName)
+            putInt("tab_group_personal_icon", personalIcon)
+        }
     }
 
     val pinnedTabs = mutableStateListOf<String>().apply { addAll(readStrings("tabs_pinned")) }
@@ -593,7 +654,7 @@ class Store(context: Context) {
         val toLists = listPrefs.edit()
         keys.forEach { k -> if (!listPrefs.contains(k)) toLists.putString(k, prefs.getString(k, "[]")) }
         if (!toLists.commit()) return
-        prefs.edit().apply { keys.forEach { remove(it) } }.apply()
+        prefs.edit { keys.forEach { remove(it) } }
     }
 
     private fun load(key: String, json: String? = listPrefs.getString(key, "[]")): List<Entry> = runCatching {
@@ -621,13 +682,13 @@ class Store(context: Context) {
                     if (pendingEntrySaves.isEmpty()) null
                     else pendingEntrySaves.toMap().also { pendingEntrySaves.clear() }
                 } ?: break
-                val edit = listPrefs.edit()
-                batch.forEach { (key, safe) ->
-                    val arr = JSONArray()
-                    safe.forEach { arr.put(JSONObject().put("u", it.url).put("t", it.title).put("d", it.time)) }
-                    edit.putString(key, arr.toString())
+                listPrefs.edit {
+                    batch.forEach { (key, safe) ->
+                        val arr = JSONArray()
+                        safe.forEach { arr.put(JSONObject().put("u", it.url).put("t", it.title).put("d", it.time)) }
+                        putString(key, arr.toString())
+                    }
                 }
-                edit.apply()
             }
         } catch (e: Exception) {
             AppLog.w("Store", "не удалось сохранить списки", e)
@@ -708,18 +769,20 @@ class Store(context: Context) {
      */
     fun deleteSavedTabs() {
         tabSavesBlocked = true
+        TabRootPrefetch.take()?.cancel(true)
         pendingTabSave.set(null)
         io.execute {
             listOf(tabsFile, tabsTmpFile, tabsBackupFile).forEach { runCatching { it.delete() } }
         }
-        prefs.edit().remove("tabs").remove("tabIndex").apply()
+        prefs.edit { remove("tabs"); remove("tabIndex") }
     }
 
     /** Удаляет сохранённые вкладки сразу, в этом потоке (при запуске, до чтения вкладок). Дальше вкладки сохраняются как обычно. */
     fun deleteSavedTabsKeepSaving() {
+        TabRootPrefetch.take()?.cancel(true)
         pendingTabSave.set(null)
         listOf(tabsFile, tabsTmpFile, tabsBackupFile).forEach { runCatching { it.delete() } }
-        prefs.edit().remove("tabs").remove("tabIndex").apply()
+        prefs.edit { remove("tabs"); remove("tabIndex") }
     }
 
     /**
@@ -730,12 +793,14 @@ class Store(context: Context) {
     fun flushToDiskBlocking() {
         history.flushBlocking()
         runCatching { io.submit {}.get(10, java.util.concurrent.TimeUnit.SECONDS) }
-        prefs.edit().commit()
-        listPrefs.edit().commit()
+        prefs.edit(commit = true) { }
+        listPrefs.edit(commit = true) { }
     }
 
     fun saveTabSnapsDeferred(build: () -> List<TabSnap>, index: Int) {
         if (tabSavesBlocked) return
+        // Запись делает предзагруженный при старте снимок устаревшим, даже если тогда файла ещё не было.
+        TabRootPrefetch.take()?.cancel(true)
         pendingTabSave.set(TabSaveJob(build, index))
         if (tabSaveWorkerRunning.compareAndSet(false, true)) {
             io.execute { drainTabSaves() }
@@ -756,9 +821,20 @@ class Store(context: Context) {
         }
     }
 
+    // Только io. Слабая ссылка не удерживает закрытые страницы в памяти.
+    private var previousWrite: java.lang.ref.WeakReference<List<TabSnap>>? = null
+    private var previousIndex = -1
+
     private fun writeTabSnaps(list: List<TabSnap>, index: Int) {
         runCatching {
-            val states = fitStatesToBudget(list)
+            val prev = previousWrite?.get()
+            if (prev != null && index == previousIndex && prev.size == list.size &&
+                list.indices.all { i ->
+                    val a = prev[i]; val b = list[i]
+                    a.id == b.id && a.url == b.url && a.title == b.title && a.state == b.state
+                } && tabsFile.isFile
+            ) return
+            val states = fitTabStates(list, index, MAX_TAB_STATE_FILE_BYTES)
             FileOutputStream(tabsTmpFile).use { out ->
                 val w = JsonWriter(out.bufferedWriter(Charsets.UTF_8))
                 w.beginObject()
@@ -769,7 +845,7 @@ class Store(context: Context) {
                 list.forEachIndexed { i, t ->
                     w.beginObject()
                     w.name("u").value(t.url)
-                    w.name("t").value(t.title)
+                    w.name("t").value(t.title.take(200))
                     states[i]?.let { w.name("s").value(it) }
                     w.name("id").value(t.id)
                     w.endObject()
@@ -779,45 +855,43 @@ class Store(context: Context) {
                 w.flush()
                 out.fd.sync()
             }
+            if (tabsTmpFile.length() > MAX_TAB_STATE_FILE_BYTES) {
+                tabsTmpFile.delete()
+                error("Даже без состояния страниц список вкладок превышает лимит файла")
+            }
             if (tabsFile.exists()) Files.move(tabsFile.toPath(), tabsBackupFile.toPath(), StandardCopyOption.ATOMIC_MOVE)
             Files.move(tabsTmpFile.toPath(), tabsFile.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            previousWrite = java.lang.ref.WeakReference(list)
+            previousIndex = index
         }.onFailure { AppLog.w("Store", "не удалось сохранить вкладки", it) }
-    }
-
-    private fun fitStatesToBudget(list: List<TabSnap>): List<String?> {
-        val budget = MAX_TAB_STATE_FILE_BYTES / 2
-        val states = list.mapTo(ArrayList()) { it.state }
-        var total = states.sumOf { it?.length?.toLong() ?: 0L }
-        if (total <= budget) return states
-        var dropped = 0
-        for (i in states.indices.sortedByDescending { states[it]?.length ?: 0 }) {
-            if (total <= budget) break
-            total -= states[i]?.length ?: 0
-            states[i] = null
-            dropped++
-        }
-        AppLog.w("Store", "состояния вкладок не влезли в лимит файла, у $dropped вкладок сохранены только адрес и название")
-        return states
     }
 
     private val filesDir = context.filesDir
 
     private fun loadBestTabRoot(): JSONObject? {
         TabRootPrefetch.take()?.let { task ->
-            val prefetched = runCatching { task.get() }.getOrNull()
-            if (prefetched != null) return prefetched
+            try {
+                return task.get() // null означает, что файлов не было: второй проход на UI не нужен.
+            } catch (_: Exception) {
+                // Не удалось получить результат потока — попробуем локально.
+            }
         }
         return readBestTabRoot(filesDir)
     }
 
     private fun parseTabs(root: JSONObject): List<TabSnap> {
         val arr = root.optJSONArray("tabs") ?: throw IllegalStateException("missing tabs")
+        val seen = HashSet<String>()
         return (0 until arr.length()).mapNotNull {
             runCatching {
                 val o = arr.getJSONObject(it)
                 val url = o.optString("u")
                 val title = o.optString("t").take(200)
-                TabSnap(url, title, if (o.has("s")) o.optString("s").takeIf { it.isNotBlank() } else null, o.optString("id").takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString())
+                // Один id — один ключ Compose. Повтор в старом файле не должен ломать переключатель вкладок.
+                val id = o.optString("id").takeIf { it.isNotBlank() && seen.add(it) }
+                    ?: java.util.UUID.randomUUID().toString().also { seen.add(it) }
+                val state = if (o.has("s") && !o.isNull("s")) o.optString("s").takeIf { it.isNotBlank() } else null
+                TabSnap(url, title, state, id)
             }.getOrNull()
         }
     }

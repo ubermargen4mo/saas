@@ -52,9 +52,10 @@ internal fun statusColors(kind: StatusKind) = statusColors(kind, isAppDark())
 
 @Composable
 internal fun StatusBadge(ok: Boolean, size: Dp = 28.dp) {
+    // The same tone as the ring's arcs, so a row reads as one of its segments, not a darker cousin.
     val colors = statusColors(if (ok) StatusKind.OK else StatusKind.WARNING)
-    Box(Modifier.size(size).clip(CircleShape).background(colors.container), contentAlignment = Alignment.Center) {
-        Icon(if (ok) HripsIcons.Check else HripsIcons.Alert, null, Modifier.size(size * 0.56f), tint = colors.foreground)
+    Box(Modifier.size(size).clip(CircleShape).background(colors.foreground), contentAlignment = Alignment.Center) {
+        Icon(if (ok) HripsIcons.Check else HripsIcons.Alert, null, Modifier.size(size * 0.58f), tint = colors.container)
     }
 }
 

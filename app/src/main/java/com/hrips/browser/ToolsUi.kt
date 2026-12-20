@@ -4,23 +4,18 @@ package com.hrips.browser
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,14 +33,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 @Immutable
@@ -150,119 +142,6 @@ internal fun ToolButton(
         ) {
             if (icon != null) Icon(icon, null, Modifier.size(22.dp))
             Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-        }
-    }
-}
-
-@Composable
-internal fun SegTile(
-    icon: ImageVector,
-    label: String,
-    corners: Corners,
-    modifier: Modifier = Modifier,
-    height: Dp = 72.dp,
-    on: Boolean = false,
-    badge: Int? = null,
-    labelSize: androidx.compose.ui.unit.TextUnit = 11.5.sp,
-    labelLines: Int = 2,
-    iconTint: Color? = null,
-    onClick: () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    PressSurface(
-        onClick,
-        corners,
-        color = if (on) cs.primaryContainer else cs.surfaceContainerHigh,
-        contentColor = cs.onSurface,
-        pressedCorner = 24.dp,
-        pressScale = 0.95f,
-        modifier = modifier.height(height),
-    ) {
-        Column(
-            Modifier.fillMaxSize().padding(horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Box {
-                Icon(icon, null, Modifier.size(24.dp), tint = if (on) cs.primary else iconTint ?: cs.onSurfaceVariant)
-                if (badge != null) {
-                    Box(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 12.dp, y = (-8).dp)
-                            .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
-                            .background(cs.primary, CircleShape)
-                            .padding(horizontal = 5.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            if (badge > 99) "99+" else badge.toString(),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                            color = cs.onPrimary,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-            Text(
-                label,
-                Modifier.padding(top = 6.dp),
-                maxLines = labelLines,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = labelSize, lineHeight = labelSize * 1.15f, letterSpacing = 0.sp),
-                color = if (on) cs.onPrimaryContainer else cs.onSurface,
-            )
-        }
-    }
-}
-
-@Composable
-internal fun ToolToggle(
-    icon: ImageVector,
-    title: String,
-    on: Boolean,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-    height: Dp = 60.dp,
-    onClick: () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    val motion = MaterialTheme.motionScheme
-    val corner by animateDpAsState(if (on) height / 2 else 18.dp, motion.defaultSpatialSpec<Dp>(), label = "toggleCorner")
-    val dot by animateColorAsState(
-        if (on) cs.onPrimary.copy(alpha = 0.18f) else cs.surfaceContainerHighest,
-        motion.defaultEffectsSpec<Color>(),
-        label = "toggleDot",
-    )
-    val fg = if (on) cs.onPrimary else cs.onSurface
-    PressSurface(
-        onClick,
-        Corners.all(corner),
-        color = if (on) cs.primary else cs.surfaceContainerHigh,
-        contentColor = fg,
-        pressedCorner = 14.dp,
-        pressScale = 0.96f,
-        modifier = modifier.height(height).alpha(if (enabled) 1f else 0.4f),
-        enabled = enabled,
-    ) {
-        Row(
-            Modifier.fillMaxSize().padding(start = 10.dp, end = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(Modifier.size(38.dp).background(dot, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(icon, null, Modifier.size(20.dp), tint = if (on) cs.onPrimary else cs.onSurfaceVariant)
-            }
-            Column(Modifier.weight(1f)) {
-                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-                Text(
-                    if (on) "Включено" else "Выключено",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = fg.copy(alpha = 0.74f),
-                    maxLines = 1,
-                )
-            }
         }
     }
 }

@@ -3,6 +3,7 @@
 
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
@@ -24,6 +25,8 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.*
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.widthIn
@@ -62,8 +65,8 @@ object Suggestions {
     }
 
     suspend fun fetch(engine: SearchEngine, query: String): List<String> = withContext(Dispatchers.IO) {
-        if (engine.suggest.isBlank()) return@withContext emptyList<String>()
-        val key = engine.suggest + query
+        if (query.isBlank() || engine.suggest.isBlank()) return@withContext emptyList<String>()
+        val key = engine.suggest + "\u0000" + query
         synchronized(cache) { cache[key] }?.let { (at, list) ->
             if (SystemClock.elapsedRealtime() - at < CACHE_TTL_MS) return@withContext list
         }
@@ -91,6 +94,10 @@ object Suggestions {
     }
 }
 
+internal fun shouldSuggest(query: String, address: AddressInput.Url?, enabled: Boolean, incognito: Boolean): Boolean =
+    enabled && !incognito && address == null && query.length in 2..256 &&
+        '@' !in query && "://" !in query && query.none { it.isISOControl() }
+
 private class Chip(val text: String, val icon: ImageVector?)
 
 private class TopHit(val url: String, val host: String, val subtitle: String)
@@ -106,7 +113,7 @@ private suspend fun findTopHit(store: Store, q: String, incognito: Boolean): Top
         add("Закладка" to store.bookmarks.toList())
     }
     fun result(e: Entry, host: String, label: String, strict: Boolean): TopHit {
-        val origin = Uri.parse(e.url).let { "${it.scheme}://${it.encodedAuthority?.substringAfterLast('@') ?: it.host}" }
+        val origin = e.url.toUri().let { "${it.scheme}://${it.encodedAuthority?.substringAfterLast('@') ?: it.host}" }
         return TopHit(if (strict) origin else e.url, host, label + if (e.title.isNotBlank() && !strict) " · " + e.title else "")
     }
     for (strict in listOf(true, false)) {
@@ -132,7 +139,7 @@ private class PanelRow(val text: String, val sub: String?, val icon: ImageVector
 
 internal fun readClipUrl(ctx: Context, initial: String): String? = runCatching {
     val cm = ctx.getSystemService(ClipboardManager::class.java)
-    val t = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim()
+    val t = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim()
     t?.takeIf { it.isNotEmpty() && it.length < 2000 && !it.contains(' ') && (it.contains("://") || it.contains('.')) && it != initial }
 }.getOrNull()
 
@@ -151,38 +158,36 @@ fun SearchPanel(
     var engine by remember { mutableStateOf(initialEngine) }
     val input = rememberTextFieldState(initial, TextRange(0, initial.length))
     val text = input.text.toString()
-    var remote by remember { mutableStateOf<List<String>>(emptyList()) }
     var clip by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val q = text.trim()
     val typing = q.isNotEmpty() && q != initial
+    val address = remember(q, typing) { if (typing) parseAddressInput(q) as? AddressInput.Url else null }
+    var remote by remember(q, engine, incognito, store.suggestionsOn) { mutableStateOf<List<String>>(emptyList()) }
 
     LaunchedEffect(Unit) {
-        delay(170)
+        // Ждём монтажа поля, а не фиксированные 170 мс.
+        withFrameNanos { }
         focus.requestFocus()
         keyboard?.show()
         delay(150)
-        clip = readClipUrl(ctx, initial)
+        if (!incognito && input.text.toString() == initial) clip = readClipUrl(ctx, initial)
     }
     LaunchedEffect(engine, store.suggestionsOn, incognito) {
         if (incognito) return@LaunchedEffect
         val app = ctx.applicationContext as? HripsApp
-        app?.browserIfReady?.connectHost(runCatching { Uri.parse(engine.template).host }.getOrNull())
-        if (store.suggestionsOn) Suggestions.fetch(engine, "")
+        app?.browserIfReady?.connectHost(runCatching { engine.template.toUri().host }.getOrNull())
     }
-    LaunchedEffect(q, incognito) {
-        if (incognito || q.isEmpty() || isSearch(q)) return@LaunchedEffect
-        delay(150)
-        val host = runCatching { Uri.parse(toUrl(q)).host }.getOrNull()
+    LaunchedEffect(address, incognito) {
+        if (incognito || address == null) return@LaunchedEffect
+        delay(210)
+        val host = address.url.toUri().takeIf { it.scheme.equals("https", ignoreCase = true) && it.port in setOf(-1, 443) }?.host
         (ctx.applicationContext as? HripsApp)?.browserIfReady?.connectHost(host)
     }
     LaunchedEffect(q, engine, store.suggestionsOn, incognito) {
-        if (!typing || !store.suggestionsOn || incognito) {
-            remote = emptyList()
-            return@LaunchedEffect
-        }
-        delay(120)
+        if (!typing || !shouldSuggest(q, address, store.suggestionsOn, incognito)) return@LaunchedEffect
+        delay(200)
         remote = Suggestions.fetch(engine, q)
     }
 
@@ -258,7 +263,7 @@ fun SearchPanel(
                                 headlineContent = { Text(hit.host, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold) },
                                 supportingContent = { Text(hit.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingContent = {
-                                    Favicon(hit.url, 32.dp, fill = true, shape = CircleShape) { Icon(HripsIcons.Link, null, tint = cs.onSurfaceVariant) }
+                                    Favicon(hit.url, 32.dp, fill = true, shape = CircleShape, network = false) { Icon(HripsIcons.Link, null, tint = cs.onSurfaceVariant) }
                                 },
                                 colors = ListItemDefaults.colors(containerColor = Color.Transparent, headlineColor = cs.onSurface, supportingColor = cs.onSurfaceVariant),
                             )
@@ -355,11 +360,26 @@ fun EnginePicker(current: SearchEngine, onPick: (SearchEngine) -> Unit) {
         label = "chevron",
     )
     Box {
-        Surface(onClick = { open = true }, shape = CircleShape, color = cs.surfaceContainerHighest) {
-            Row(Modifier.padding(start = 6.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                EngineLogo(current, 28.dp)
-                Spacer(Modifier.width(4.dp))
-                Icon(HripsIcons.ChevronDown, "Поисковая система", Modifier.size(20.dp).rotate(rotation))
+        // Капсула берёт цвет из того, на чём лежит (стекло, панель сайта, поле поиска): лёгкий налёт чернил
+        // и тонкая кромка вместо сплошного белого или серого пятна. Открытое меню подсвечивает её сильнее.
+        val ink = LocalContentColor.current
+        val fill by animateColorAsState(ink.copy(alpha = if (open) 0.16f else 0.08f), label = "engineChip")
+        Surface(
+            onClick = { open = true },
+            shape = CircleShape,
+            color = fill,
+            contentColor = ink,
+            border = BorderStroke(1.dp, ink.copy(alpha = 0.10f)),
+        ) {
+            Row(Modifier.padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                EngineLogo(current, 26.dp)
+                Spacer(Modifier.width(2.dp))
+                Icon(
+                    HripsIcons.ChevronDown,
+                    "Поисковая система",
+                    Modifier.size(18.dp).rotate(rotation),
+                    tint = ink.copy(alpha = 0.72f),
+                )
             }
         }
         HripsDropdown(

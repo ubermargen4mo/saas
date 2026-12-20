@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,11 +30,11 @@ object SearchEngines {
 }
 
 fun parseSearch(url: String): Pair<SearchEngine, String>? {
-    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return null
+    val uri = runCatching { url.toUri() }.getOrNull() ?: return null
     val host = uri.host ?: return null
     if (!uri.scheme.equals("http", true) && !uri.scheme.equals("https", true)) return null
     for (e in SearchEngines.all) {
-        val base = Uri.parse(e.template).host.orEmpty().split('.').takeLast(2).joinToString(".")
+        val base = e.template.toUri().host.orEmpty().split('.').takeLast(2).joinToString(".")
         if (host != base && !host.endsWith(".$base")) continue
         if (e.host == "otvet.mail.ru") {
             val seg = uri.pathSegments

@@ -1,5 +1,7 @@
 package com.hrips.browser
 
+import androidx.core.graphics.scale
+import androidx.core.graphics.get
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -72,7 +74,7 @@ object TabThumbs {
             tmpSmall = tmpSmallFile
             check(tmpMedium.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) })
             val height = (MINI_WIDTH * bmp.height / bmp.width.toFloat()).toInt().coerceAtLeast(1)
-            val scaled = Bitmap.createScaledBitmap(bmp, MINI_WIDTH, height, true)
+            val scaled = bmp.scale(MINI_WIDTH, height, true)
             smallBitmap = scaled
             check(tmpSmallFile.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 88, it) })
 
@@ -144,7 +146,7 @@ object TabThumbs {
             val x = ((cx + 0.5f) * bmp.width / cols).toInt().coerceIn(0, bmp.width - 1)
             for (ry in 0 until rows) {
                 val y = (bmp.height * 0.1f + (ry + 0.5f) * bmp.height * 0.72f / rows).toInt().coerceIn(0, bmp.height - 1)
-                val col = bmp.getPixel(x, y)
+                val col = bmp[x, y]
                 val r = android.graphics.Color.red(col); val g = android.graphics.Color.green(col); val b = android.graphics.Color.blue(col)
                 if (r <= 16 && g <= 16 && b <= 16) dark++
                 if (r < minR) minR = r; if (g < minG) minG = g; if (b < minB) minB = b

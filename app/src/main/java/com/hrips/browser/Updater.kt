@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -129,7 +130,7 @@ object Updater {
             val a = assets.getJSONObject(i)
             val url = a.optString("browser_download_url")
             if (!a.optString("name").endsWith(".apk", true) || !url.startsWith("https://")) continue
-            val name = json.optString("name").removePrefix("hrips").trim().ifBlank { "сборка $build" }
+            val name = json.optString("name").replace(Regex("^(hrips|panda)", RegexOption.IGNORE_CASE), "").trim().ifBlank { "сборка $build" }
             val digest = a.optString("digest")
                 .takeIf { it.startsWith("sha256:") }
                 ?.removePrefix("sha256:")
@@ -224,10 +225,10 @@ object Updater {
         val s = state as? State.Ready ?: return
         val app = context.applicationContext
         if (!app.packageManager.canRequestPackageInstalls()) {
-            Notices.show("Разрешите установку из hrips и нажмите «Установить» ещё раз")
+            Notices.show("Разрешите установку из panda и нажмите «Установить» ещё раз")
             runCatching {
                 app.startActivity(
-                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${app.packageName}".toUri())
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
             }

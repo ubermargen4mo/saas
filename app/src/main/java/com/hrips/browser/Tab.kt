@@ -1,11 +1,13 @@
 package com.hrips.browser
 
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import android.os.SystemClock
-import android.util.Log
+import androidx.core.net.toUri
+import java.util.UUID
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -14,7 +16,6 @@ import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.TranslationsController
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
-import java.util.UUID
 
 private val ISSUER_CN = Regex("(?:^|,)CN=([^,]+)")
 private const val TAG = "HripsTab"
@@ -33,6 +34,12 @@ class StateCache {
     private var text: String? = null
     private var owner: GeckoSession.SessionState? = null
     private var version = -1
+
+    @Synchronized
+    fun clear() {
+        text = null
+        owner = null
+    }
 
     fun serialize(st: GeckoSession.SessionState, v: Int): String {
         synchronized(this) {
@@ -105,6 +112,8 @@ class Tab(
     private var modeHost: String? = siteKey(rawStartUrl)
     private val localDesktop = HashMap<String, Boolean>()
     var themeColor by mutableStateOf<androidx.compose.ui.graphics.Color?>(null)
+    /** The page's background just above the bottom edge: what the glass capsules sit on. Not persisted. */
+    var bottomColor by mutableStateOf<androidx.compose.ui.graphics.Color?>(null)
     private var themeHost: String? = null
     var thumbnail by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     var home by mutableStateOf(!popup && startUrl.isBlank())
@@ -242,7 +251,7 @@ class Tab(
         translating = false
     }
 
-    var textScale by mutableStateOf(100)
+    var textScale by mutableIntStateOf(100)
 
     private var textScaleHost: String? = null
 
@@ -276,7 +285,9 @@ class Tab(
     private var lastScrollY = 0
     private var scrollAcc = 0
 
-    private var chromePinned = false
+    // Explicit downward swipe is independent of the automatic collapse on page scroll.
+    internal var chromePinned by mutableStateOf(false)
+        private set
 
     private var chromeChangedAt = 0L
 
@@ -306,12 +317,17 @@ class Tab(
         else if (scrollAcc < (if (chromePinned) -96 else -24)) expandChrome()
     }
 
-    var session by mutableStateOf(newSession())
-        private set
+    // При восстановлении десятки невидимых вкладок — только метаданные. Не создаём GeckoSession,
+    // делегаты и регистрации расширений для каждой, чтобы тут же их освободить.
+    private var deferred = openNow && deferOpen
+    private var boundSession by mutableStateOf<GeckoSession?>(if (deferred) null else newSession())
+    internal val sessionIfCreated: GeckoSession? get() = boundSession
+    var session: GeckoSession
+        get() = boundSession ?: newSession().also { boundSession = it }
+        private set(value) { boundSession = value }
 
     init {
-        if (openNow && deferOpen) {
-            forgetSession(session)
+        if (deferred) {
             isSuspended = true
         } else if (openNow) {
             try {
@@ -351,7 +367,7 @@ class Tab(
 
     fun ensureLoaded() {
         if (closed) return
-        if (session.isOpen) {
+        if (boundSession?.isOpen == true) {
             reapplyLazyState()
             return
         }
@@ -365,7 +381,10 @@ class Tab(
     private fun reapplyLazyState() {
         val state = lazyState ?: return
         when (restoreOrReload(session, state)) {
-            Restore.RESTORED -> lazyState = null
+            Restore.RESTORED -> {
+                sessionState = state // не потерять при быстром сворачивании до первого ответа движка
+                lazyState = null
+            }
             Restore.RELOADED -> discardSavedSessionState()
             Restore.FAILED -> lazyState = state
         }
@@ -375,13 +394,14 @@ class Tab(
         val state = lazyState ?: sessionState
         val target = url
         val fresh = try {
-            newSession()
+            if (deferred) session else newSession()
         } catch (e: Exception) {
             lazyState = state
             isSuspended = true
             Log.w(TAG, "Не удалось создать GeckoSession; попытка будет повторена позже", e)
             return
         }
+        deferred = false
         session = fresh
         resetNavState()
         try {
@@ -431,7 +451,13 @@ class Tab(
             .usePrivateMode(isPrivate)
         contextId?.let { settings.contextId(it) }
         val s = GeckoSession(settings.build())
-        ThemeColor.register(s, id) { c -> if (s === session) themeColor = c }
+        if (!isPrivate) PictureHints.register(s, id)
+        ThemeColor.register(s, id) { c, b ->
+            if (s === session) {
+                themeColor = c
+                bottomColor = b
+            }
+        }
         ReaderMode.register(
             s,
             onState = { active -> if (s === session) readerActive = active },
@@ -459,8 +485,11 @@ class Tab(
             override fun onPageStart(sess: GeckoSession, pageUrl: String) {
                 if (sess !== session) return
                 webManifest = null
-                val host = runCatching { android.net.Uri.parse(pageUrl).host }.getOrNull()
-                if (host == null || host != themeHost) themeColor = null
+                val host = runCatching { pageUrl.toUri().host }.getOrNull()
+                if (host == null || host != themeHost) {
+                    themeColor = null
+                    bottomColor = null
+                }
                 themeHost = host
                 AppLog.i("Page") { "начало загрузки ${AppLog.url(pageUrl, isPrivate)}" }
                 navStartedAt = SystemClock.elapsedRealtime()
@@ -582,17 +611,19 @@ class Tab(
         s.permissionDelegate = permissionDelegate
         s.translationsSessionDelegate = object : TranslationsController.SessionTranslation.Delegate {
             override fun onTranslationStateChange(sess: GeckoSession, state: TranslationsController.SessionTranslation.TranslationState?) {
-                if (sess !== session) return
-                val detected = state?.detectedLanguages
-                val pair = state?.requestedTranslationPair
-                val failed = state?.error != null
-                translateLang = detected?.docLangTag?.takeIf { detected.isDocLangTagSupported }
-                translateTo = detected?.userLangTag
-                translated = state != null && pair != null && !failed && state.hasVisibleChange
-                translating = state != null && pair != null && !failed && !state.hasVisibleChange
-                AppLog.i("Translate") {
-                    "состояние: язык=${detected?.docLangTag} поддержан=${detected?.isDocLangTagSupported} " +
-                        "пара=${pair?.fromLanguage}->${pair?.toLanguage} ошибка=${state?.error} видно=${state?.hasVisibleChange}"
+                MainThread.run {
+                    if (closed || sess !== boundSession) return@run
+                    val detected = state?.detectedLanguages
+                    val pair = state?.requestedTranslationPair
+                    val failed = state?.error != null
+                    translateLang = detected?.docLangTag?.takeIf { detected.isDocLangTagSupported }
+                    translateTo = detected?.userLangTag
+                    translated = state != null && pair != null && !failed && state.hasVisibleChange
+                    translating = state != null && pair != null && !failed && !state.hasVisibleChange
+                    AppLog.i("Translate") {
+                        "состояние: язык=${detected?.docLangTag} поддержан=${detected?.isDocLangTagSupported} " +
+                            "пара=${pair?.fromLanguage}->${pair?.toLanguage} ошибка=${state?.error} видно=${state?.hasVisibleChange}"
+                    }
                 }
             }
         }
@@ -630,7 +661,7 @@ class Tab(
                 if (sess !== session) return
                 val hasMedia = element.srcUri != null && element.type != GeckoSession.ContentDelegate.ContextElement.TYPE_NONE
                 if (element.linkUri == null && !hasMedia) return
-                onMenu(ContextInfo(element.linkUri, element.srcUri, element.type, element.title, element.altText, element.baseUri))
+                onMenu(ContextInfo(element.linkUri, element.srcUri, element.type, element.title, element.altText, element.baseUri, id, url))
             }
             override fun onExternalResponse(sess: GeckoSession, response: WebResponse) {
                 AppLog.i("Download") { "внешний ответ для скачивания ${AppLog.url(response.uri, isPrivate)}" }
@@ -680,8 +711,8 @@ class Tab(
     }
 
     fun recover() {
-        val failed = session
         if (closed || recovering) return
+        val failed = boundSession ?: return
         pendingSuspendSession = null
         mainHandler.removeCallbacksAndMessages(failed)
         recovering = true
@@ -716,6 +747,7 @@ class Tab(
     private fun forgetSession(s: GeckoSession) {
         runCatching { onSessionGone(s) }.onFailure { AppLog.w("Tab", "onSessionGone упал", it) }
         media.forget(s)
+        PictureHints.forget(s)
         ThemeColor.forget(s)
         ReaderMode.forget(s)
     }
@@ -791,6 +823,7 @@ class Tab(
     }
 
     private fun discardSavedSessionState() {
+        stateCache.clear()
         sessionState = null
         lazyState = null
         sessionStateVersion++
@@ -832,16 +865,17 @@ class Tab(
     fun exitFullscreen() = session.exitFullScreen()
 
     fun setVisibility(active: Boolean, focused: Boolean = active): Boolean {
-        mainHandler.removeCallbacks(releaseThumbnailRunnable)
+        val nextFocused = focused && active
+        if (closed || (visible == active && this.focused == nextFocused)) return false
         if (active) {
-            pendingSuspendSession = null
-            mainHandler.removeCallbacksAndMessages(session)
-        } else if (!isPrivate) {
+            if (pendingSuspendSession != null) {
+                pendingSuspendSession = null
+                mainHandler.removeCallbacksAndMessages(session)
+            }
+            mainHandler.removeCallbacks(releaseThumbnailRunnable)
+        } else if (!isPrivate && thumbnail != null) {
             mainHandler.postDelayed(releaseThumbnailRunnable, THUMBNAIL_RELEASE_DELAY_MS)
         }
-        val nextFocused = focused && active
-        val changed = visible != active || this.focused != nextFocused
-        if (!changed) return false
         visible = active
         this.focused = nextFocused
         if (nextFocused) lastActivatedAt = SystemClock.elapsedRealtime()
@@ -866,7 +900,7 @@ class Tab(
     fun setPriorityHold(on: Boolean) {
         if (priorityHold == on) return
         priorityHold = on
-        applyPriority(session)
+        boundSession?.let(::applyPriority)
     }
 
     private fun applyPriority(target: GeckoSession) {
@@ -886,8 +920,8 @@ class Tab(
 
     /** Есть ли на странице введённые пользователем данные форм. Ответ приходит в главный поток. */
     fun checkFormData(onResult: (Boolean) -> Unit) {
-        val target = session
-        if (closed || home || isSuspended || !target.isOpen) {
+        val target = boundSession
+        if (closed || home || isSuspended || target == null || !target.isOpen) {
             onResult(false)
             return
         }
@@ -1059,6 +1093,7 @@ class Tab(
         errorPage = false
         errorTarget = null
         themeColor = null
+        bottomColor = null
         themeHost = null
         resetReader()
         lazyState = null
@@ -1162,9 +1197,10 @@ class Tab(
 
     fun applyDesktop(value: Boolean, reload: Boolean) {
         desktopMode = value
-        session.settings.setUserAgentMode(uaMode(value))
-        session.settings.setViewportMode(viewportFor(value))
-        if (reload && !home && session.isOpen && lazyState == null) session.reload()
+        val target = boundSession ?: return // newSession прочитает desktopMode при первом показе
+        target.settings.setUserAgentMode(uaMode(value))
+        target.settings.setViewportMode(viewportFor(value))
+        if (reload && !home && target.isOpen && lazyState == null) target.reload()
     }
 
     fun setDesktop(value: Boolean) {
@@ -1187,7 +1223,7 @@ class Tab(
     }
 
     private fun desktopVariantUrl(url: String): String? {
-        val uri = android.net.Uri.parse(url)
+        val uri = url.toUri()
         val authority = uri.authority?.lowercase(java.util.Locale.ROOT) ?: return null
         val prefix = listOf("m.", "mobile.").firstOrNull { authority.startsWith(it) } ?: return null
         return uri.buildUpon().authority(authority.substring(prefix.length)).toString()
@@ -1197,14 +1233,14 @@ class Tab(
         if (closed) return
         dropParked(null)
         pendingSuspendSession = null
-        mainHandler.removeCallbacksAndMessages(session)
+        boundSession?.let { mainHandler.removeCallbacksAndMessages(it) }
         mainHandler.removeCallbacks(releaseThumbnailRunnable)
+        clearRestoringNow()
         thumbnail = null
         closed = true
         visible = false
         focused = false
         isSuspended = false
-        forgetSession(session)
-        runCatching { session.close() }
+        boundSession?.let(::dispose)
     }
 }

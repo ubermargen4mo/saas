@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
@@ -15,7 +16,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.coerceIn
@@ -44,29 +45,59 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
+/** Тёмные чернила для светлых обоев: холодный графит под цвет елей, а не чистый чёрный. */
+internal val WallpaperInk = Color(0xFF1B2133)
+
+internal fun wallpaperInk(art: WallpaperArt?, fallback: Color): Color = when {
+    art == null -> fallback
+    art.bright -> WallpaperInk
+    else -> Color.White
+}
+
+/**
+ * Светлым обоям — лёгкая белая дымка сверху (логотип и подписи), тёмным — мягкое затемнение к низу.
+ * Раньше любое фото накрывалось одинаковым чёрным градиентом, и светлая картинка становилась серой.
+ */
 @Composable
-internal fun WallpaperBackdrop(wallpaper: ImageBitmap) {
-    Image(wallpaper, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-    Box(
-        Modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.22f), Color.Black.copy(alpha = 0.52f))),
-        ),
-    )
+internal fun WallpaperBackdrop(art: WallpaperArt) {
+    Image(art.bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = art.focus)
+    val veil = remember(art.bright) {
+        if (art.bright) Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.22f),
+            0.34f to Color.White.copy(alpha = 0.06f),
+            0.72f to Color.Transparent,
+            1f to Color.White.copy(alpha = 0.10f),
+        ) else Brush.verticalGradient(
+            0f to Color.Black.copy(alpha = 0.20f),
+            0.4f to Color.Black.copy(alpha = 0.04f),
+            1f to Color.Black.copy(alpha = 0.32f),
+        )
+    }
+    Box(Modifier.fillMaxSize().background(veil))
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun StartPage(store: Store, wallpaper: ImageBitmap?, onOpen: (String) -> Unit, onSearch: () -> Unit, onScanQr: () -> Unit, onSearchImage: () -> Unit, modifier: Modifier = Modifier, engine: SearchEngine? = null, onPickEngine: ((SearchEngine) -> Unit)? = null, showSearch: Boolean = true) {
+fun StartPage(store: Store, wallpaper: WallpaperArt?, onOpen: (String) -> Unit, onSearch: () -> Unit, onScanQr: () -> Unit, onSearchImage: () -> Unit, modifier: Modifier = Modifier, engine: SearchEngine? = null, onPickEngine: ((SearchEngine) -> Unit)? = null, showSearch: Boolean = true) {
     val wide = isWideWindow()
-    val textColor = if (wallpaper != null) Color.White else MaterialTheme.colorScheme.onSurface
+    val textColor = wallpaperInk(wallpaper, MaterialTheme.colorScheme.onSurface)
+    // На фото подписям нужна подложка-ореол: светлый на светлых обоях, тень на тёмных.
+    val labelStyle = MaterialTheme.typography.bodySmall.let { base ->
+        when {
+            wallpaper == null -> base
+            wallpaper.bright -> base.copy(shadow = Shadow(Color.White.copy(alpha = 0.75f), Offset.Zero, 10f))
+            else -> base.copy(shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 1.5f), 6f))
+        }
+    }
     var showAdd by remember { mutableStateOf(false) }
     var toDelete by remember { mutableStateOf<Entry?>(null) }
     var toEdit by remember { mutableStateOf<Entry?>(null) }
@@ -75,19 +106,26 @@ fun StartPage(store: Store, wallpaper: ImageBitmap?, onOpen: (String) -> Unit, o
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
     val drag = remember { DialDrag() }
-    val screenW = LocalConfiguration.current.screenWidthDp
+    val screenW = LocalWindowInfo.current.containerDpSize.width.value.toInt()
     val barMax = if (wide) (screenW * 0.4375f).dp.coerceIn(360.dp, 640.dp) else 640.dp
-    val tile = if (wide) 72.dp else 62.dp
-    val tileR = if (wide) 28.dp else 24.dp
     val islandSpace = if (wide) 0.dp else HripsLayout.phoneIslandSpace(HripsLayout.phoneBarButton(screenW)) + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Box(modifier.fillMaxSize()) {
     if (wallpaper != null) WallpaperBackdrop(wallpaper)
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val gap = HripsSpace.S
-        val minCell = if (wide) 96.dp else 76.dp
         val inner = maxWidth.coerceAtMost(880.dp) - HripsSpace.L * 2
-        val cols = ((inner + gap) / (minCell + gap)).toInt().coerceAtLeast(1)
+        // Столбцы и размер значков — из настроек «Ярлыки на главной», отдельно для телефона и планшета.
+        val grid = dialGrid(
+            innerDp = inner.value,
+            wide = wide,
+            cols = if (wide) store.dialTabletCols else store.dialPhoneCols,
+            size = if (wide) store.dialTabletSize else store.dialPhoneSize,
+        )
+        val cols = grid.cols
+        val tile = grid.tileDp.dp
+        val tileR = tile * 0.38f
+        val cellLabel = if (grid.compact) labelStyle.copy(fontSize = 11.sp, lineHeight = 14.sp) else labelStyle
         val total = store.speedDial.size + 1
         val lastRow = total % cols
         val splitAt = if (lastRow == 0) -1 else total - lastRow
@@ -98,7 +136,7 @@ fun StartPage(store: Store, wallpaper: ImageBitmap?, onOpen: (String) -> Unit, o
             modifier = Modifier.widthIn(max = 880.dp).fillMaxSize(),
             contentPadding = PaddingValues(start = HripsSpace.L, top = HripsSpace.XL, end = HripsSpace.L, bottom = HripsSpace.XL + islandSpace),
             horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalArrangement = Arrangement.spacedBy(HripsSpace.L),
+            verticalArrangement = Arrangement.spacedBy(grid.rowGapDp.dp),
         ) {
             item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                 Column(
@@ -106,8 +144,8 @@ fun StartPage(store: Store, wallpaper: ImageBitmap?, onOpen: (String) -> Unit, o
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Image(
-                        painter = painterResource(R.drawable.logo_hrips),
-                        contentDescription = "hrips",
+                        painter = painterResource(R.drawable.logo_panda),
+                        contentDescription = "panda",
                         modifier = Modifier.height(if (wide) 104.dp else if (showSearch) 72.dp else 88.dp),
                         contentScale = ContentScale.Fit,
                         colorFilter = ColorFilter.tint(textColor),
@@ -171,7 +209,7 @@ fun StartPage(store: Store, wallpaper: ImageBitmap?, onOpen: (String) -> Unit, o
                 LaunchedEffect(tileSource, e.url) {
                     tileSource.interactions.collect { i ->
                         if (i is androidx.compose.foundation.interaction.PressInteraction.Press) {
-                            val host = runCatching { android.net.Uri.parse(e.url).host }.getOrNull()
+                            val host = runCatching { e.url.toUri().host }.getOrNull()
                             (tileCtx.applicationContext as? HripsApp)?.browserIfReady?.connectHost(host)
                         }
                     }
@@ -272,13 +310,13 @@ fun StartPage(store: Store, wallpaper: ImageBitmap?, onOpen: (String) -> Unit, o
                                 }
                             }
                         }
-                        Spacer(Modifier.height(HripsSpace.S))
+                        Spacer(Modifier.height(if (grid.compact) 6.dp else HripsSpace.S))
                         Text(
                             e.title,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = cellLabel,
                             color = textColor,
                         )
                     }
@@ -321,8 +359,13 @@ fun StartPage(store: Store, wallpaper: ImageBitmap?, onOpen: (String) -> Unit, o
                 ) {
                     ShapeBadge(
                         HripsIcons.Add, tile, badge = Badge.COOKIE9,
-                        container = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        content = MaterialTheme.colorScheme.onSurfaceVariant,
+                        // На обоях — полупрозрачная «льдинка», а не сплошное пятно цвета темы.
+                        container = when {
+                            wallpaper == null -> MaterialTheme.colorScheme.surfaceContainerHighest
+                            wallpaper.bright -> Color.White.copy(alpha = 0.55f)
+                            else -> Color.White.copy(alpha = 0.14f)
+                        },
+                        content = if (wallpaper == null) MaterialTheme.colorScheme.onSurfaceVariant else textColor,
                     )
                     Spacer(Modifier.height(HripsSpace.S))
                     Text(
@@ -330,7 +373,7 @@ fun StartPage(store: Store, wallpaper: ImageBitmap?, onOpen: (String) -> Unit, o
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = cellLabel,
                         color = textColor,
                     )
                 }

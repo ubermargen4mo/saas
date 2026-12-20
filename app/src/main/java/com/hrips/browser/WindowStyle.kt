@@ -1,7 +1,7 @@
 package com.hrips.browser
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -13,7 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
 // Leave a distinct tonal step for the cards and controls inside menus.
-internal fun menuBackdrop(cs: ColorScheme) = cs.surfaceContainerLow
+internal fun menuBackdrop(cs: ColorScheme) = panelFill(cs)
 
 /** The surrounding browser UI follows the app theme, not the active website. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -28,10 +28,10 @@ internal fun HripsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
-        shape = HripsShapes.XL,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
         containerColor = menuBackdrop(cs),
         contentColor = cs.onSurface,
-        scrimColor = cs.scrim.copy(alpha = 0.40f),
+        scrimColor = cs.scrim.copy(alpha = 0.28f),
         content = content,
     )
 }
@@ -46,9 +46,9 @@ internal fun HripsDropdown(
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        shape = HripsShapes.L,
+        shape = PanelShape,
         containerColor = menuBackdrop(cs),
-        border = BorderStroke(0.5.dp, cs.outlineVariant),
+        border = panelEdge(cs),
         shadowElevation = 8.dp,
         content = content,
     )

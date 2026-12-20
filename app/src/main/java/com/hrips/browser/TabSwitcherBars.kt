@@ -83,7 +83,7 @@ internal fun SwitcherHeader(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (isSearching) {
-                Surface(shape = CircleShape, color = cs.surfaceContainerHigh, modifier = Modifier.weight(1f)) {
+                Surface(shape = CircleShape, color = glassControlFill(cs, cs.surfaceContainerHigh), border = panelEdge(cs), modifier = Modifier.weight(1f)) {
                     Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(HripsIcons.Search, null, tint = cs.onSurfaceVariant)
                         Box(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 14.dp)) {
@@ -172,7 +172,7 @@ private fun SwitcherMenu(
 }
 
 @Composable
-internal fun EmptyTabs(priv: Boolean, searching: Boolean, onNew: () -> Unit, modifier: Modifier = Modifier.fillMaxSize().padding(bottom = 104.dp)) {
+internal fun EmptyTabs(priv: Boolean, searching: Boolean, onNew: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier,
         horizontalAlignment = Alignment.CenterHorizontally,

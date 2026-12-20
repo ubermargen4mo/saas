@@ -2,15 +2,10 @@
 
 package com.hrips.browser
 
-import androidx.compose.ui.unit.IntOffset
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.DisposableEffect
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.LifecycleOwner
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,41 +17,41 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.compositionLocalOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 
 enum class SettingsPage(val title: String, val subtitle: String) {
     SEARCH("Поиск", "Поисковая система, подсказки при вводе"),
-    HOME("Внешний вид", "Цвет темы, иконка приложения, обои"),
+    HOME("Внешний вид", "Тема, жидкое стекло, иконка и обои"),
     PRIVACY("Конфиденциальность", "Реклама, трекеры, очистка данных, приватный режим"),
     PASSWORDS("Пароли и автозаполнение", "Сохранённые пароли, автозаполнение, импорт"),
     PERMISSIONS("Разрешения", "Камера, микрофон, местоположение, уведомления"),
@@ -116,7 +111,7 @@ private val index = listOf(
     SettingEntry("Обои главной страницы", "фон картинка фото", SettingsPage.HOME),
     SettingEntry("Иконка приложения", "значок лого креветка синяя оранжевая серая icon", SettingsPage.HOME),
     SettingEntry("Цвет темы", "тема цвет палитра rgb hex акцент оформление material you", SettingsPage.HOME),
-    SettingEntry("Внешний вид", "оформление тема иконка значок обои нижняя панель капсула матовое стекло размытие цвет сайта", SettingsPage.HOME),
+    SettingEntry("Внешний вид", "оформление тема иконка значок обои нижняя панель капсула жидкое матовое стекло размытие прозрачность блик световой контур кнопка вкладок справа цвет сайта", SettingsPage.HOME),
     SettingEntry("Вкладки на планшете", "панель вкладок сверху снизу слева скрыть показывать", SettingsPage.HOME),
     SettingEntry("Блокировка рекламы", "реклама ublock origin баннеры адблок", SettingsPage.PRIVACY),
     SettingEntry("Защита от трекеров", "трекеры слежка отслеживание", SettingsPage.PRIVACY),

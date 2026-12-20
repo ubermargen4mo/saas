@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -54,7 +55,7 @@ private fun permIcon(label: String) = when {
 }
 
 private fun originOf(uri: String): String = runCatching {
-    val u = Uri.parse(uri)
+    val u = uri.toUri()
     val scheme = u.scheme?.lowercase() ?: return@runCatching uri
     val host = u.host?.lowercase() ?: return@runCatching uri
     val port = when {

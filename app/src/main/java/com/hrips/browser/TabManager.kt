@@ -46,7 +46,7 @@ class TabManager {
         val doomed = tabs.filter(predicate)
         if (doomed.isEmpty()) return emptyList()
         val selected = current
-        tabs.removeAll(doomed)
+        tabs.removeAll(doomed.toHashSet())
         currentIndex = when {
             tabs.isEmpty() -> 0
             selected != null && selected in tabs -> tabs.indexOf(selected)

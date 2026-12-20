@@ -2,6 +2,7 @@
 
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -162,7 +163,7 @@ internal fun PerformancePage(browser: Browser, onBack: () -> Unit) {
 private fun folderLabel(tree: String?): String {
     if (tree == null) return "Загрузки (системная папка)"
     return runCatching {
-        val id = android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(tree))
+        val id = android.provider.DocumentsContract.getTreeDocumentId(tree.toUri())
         id.substringAfter(':', "").ifBlank { "Внутренняя память" }
     }.getOrDefault("Выбранная папка")
 }
@@ -206,7 +207,7 @@ internal fun DownloadsPage(browser: Browser, onBack: () -> Unit) {
                     store.dlTree?.let { t ->
                         runCatching {
                             context.contentResolver.releasePersistableUriPermission(
-                                Uri.parse(t), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                                t.toUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
                             )
                         }
                     }

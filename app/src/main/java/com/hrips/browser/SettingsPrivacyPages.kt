@@ -2,6 +2,7 @@
 
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -158,7 +159,7 @@ internal fun PermissionsPage(app: HripsApp, onSitePermissions: () -> Unit, onBac
     val openApp = {
         runCatching {
             context.startActivity(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:" + context.packageName))
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(("package:" + context.packageName).toUri())
             )
         }
     }

@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.content.edit
 import android.content.Context
 import android.util.Base64
 import org.json.JSONObject
@@ -160,7 +161,7 @@ class WebPush(private val app: HripsApp) {
         all.forEach { instance ->
             val r = load(instance)
             runCatching { UnifiedPush.unregister(app, instance) }
-            prefs.edit().remove(instance).apply()
+            prefs.edit { remove(instance) }
             if (r?.ready == true) notifyChanged(r.scope)
         }
         pending.keys.toList().forEach { fail(it, "подписки удалены") }
@@ -185,7 +186,7 @@ class WebPush(private val app: HripsApp) {
         all.forEach { instance ->
             val r = load(instance) ?: return@forEach
             if (!r.ready) {
-                prefs.edit().remove(instance).apply()
+                prefs.edit { remove(instance) }
                 return@forEach
             }
             runCatching { UnifiedPush.register(app, instance, "Уведомления ${WebPushScope.host(r.scope)}", r.appServerKey) }
@@ -233,7 +234,7 @@ class WebPush(private val app: HripsApp) {
 
     private fun unsubscribe(scope: String) {
         val instance = WebPushScope.instanceOf(scope)
-        prefs.edit().remove(instance).apply()
+        prefs.edit { remove(instance) }
         fail(instance, "подписка отменена")
         runCatching { UnifiedPush.unregister(app, instance) }
     }
@@ -246,7 +247,7 @@ class WebPush(private val app: HripsApp) {
         }
         if (pubKey.isNullOrBlank() || auth.isNullOrBlank()) {
             AppLog.w(TAG, "дистрибьютор не выдал ключи шифрования, сообщения нельзя будет расшифровать")
-            prefs.edit().remove(instance).apply()
+            prefs.edit { remove(instance) }
             fail(instance, "нет ключей")
             return
         }
@@ -279,13 +280,13 @@ class WebPush(private val app: HripsApp) {
     internal fun onRegistrationFailed(instance: String, reason: String) {
         AppLog.w(TAG, "регистрация не удалась: $reason")
         val r = load(instance)
-        if (r != null && !r.ready) prefs.edit().remove(instance).apply()
+        if (r != null && !r.ready) prefs.edit { remove(instance) }
         fail(instance, reason)
     }
 
     internal fun onUnregistered(instance: String) {
         val r = load(instance)
-        prefs.edit().remove(instance).apply()
+        prefs.edit { remove(instance) }
         fail(instance, "дистрибьютор снял подписку")
         if (r?.ready == true) notifyChanged(r.scope)
     }
@@ -300,7 +301,7 @@ class WebPush(private val app: HripsApp) {
 
     private fun load(instance: String): Record? = Record.parse(prefs.getString(instance, null))
 
-    private fun save(instance: String, r: Record) = prefs.edit().putString(instance, r.toJson()).apply()
+    private fun save(instance: String, r: Record) = prefs.edit { putString(instance, r.toJson()) }
 
     private companion object {
         private const val GMS = "com.google.android.gms"

@@ -202,11 +202,11 @@ internal fun TabPreview(tab: Tab, mini: Boolean, small: Boolean, modifier: Modif
 @Composable
 private fun HomeMini(mini: Boolean) {
     val cs = MaterialTheme.colorScheme
-    val wallpaper = (LocalContext.current.applicationContext as HripsApp).wallpaper.image
+    val wallpaper = (LocalContext.current.applicationContext as HripsApp).wallpaper.current()
     // В мини-превью фон контейнерный: иначе плитка сливается с фоном переключателя.
     Box(Modifier.fillMaxSize().background(if (mini && wallpaper == null) cs.surfaceContainerHigh else cs.background)) {
         if (wallpaper != null) {
-            Image(bitmap = wallpaper, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Image(bitmap = wallpaper.bitmap, contentDescription = null, contentScale = ContentScale.Crop, alignment = wallpaper.focus, modifier = Modifier.fillMaxSize())
         }
         Column(
             Modifier.fillMaxSize().padding(horizontal = if (mini) 6.dp else 14.dp),
@@ -214,10 +214,10 @@ private fun HomeMini(mini: Boolean) {
         ) {
             Spacer(Modifier.weight(if (mini) 1f else 0.18f))
             Image(
-                painter = androidx.compose.ui.res.painterResource(R.drawable.logo_hrips),
+                painter = androidx.compose.ui.res.painterResource(R.drawable.logo_panda),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
-                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(cs.onBackground),
+                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(wallpaperInk(wallpaper, cs.onBackground)),
                 modifier = Modifier.fillMaxWidth(if (mini) 0.8f else 0.62f).height(if (mini) 14.dp else 34.dp),
             )
             if (!mini) {

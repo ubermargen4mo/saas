@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -86,7 +87,7 @@ internal fun ChangelogPage(title: String, notes: String, onBack: () -> Unit) {
 @Composable
 private fun DiagnosticsGroup(app: HripsApp) {
     val context = LocalContext.current
-    var size by remember { mutableStateOf(0L) }
+    var size by remember { mutableLongStateOf(0L) }
     var busy by remember { mutableStateOf(false) }
     LaunchedEffect(app.store.logging) {
         while (true) {
@@ -135,7 +136,7 @@ private fun DiagnosticsGroup(app: HripsApp) {
                                     val send = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
                                         putExtra(Intent.EXTRA_STREAM, uri)
-                                        putExtra(Intent.EXTRA_SUBJECT, "Журнал hrips")
+                                        putExtra(Intent.EXTRA_SUBJECT, "Журнал panda")
                                         clipData = ClipData.newRawUri("", uri)
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }

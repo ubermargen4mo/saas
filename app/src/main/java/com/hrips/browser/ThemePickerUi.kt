@@ -78,7 +78,7 @@ import kotlin.math.roundToInt
 private class ThemePreset(val name: String, val argb: Int)
 
 private val ThemePresets = listOf(
-    ThemePreset("Hrips", 0xFF0C4A6E.toInt()),
+    ThemePreset("Panda", 0xFF0C4A6E.toInt()),
     ThemePreset("Синий", 0xFF2F6BFF.toInt()),
     ThemePreset("Небесный", 0xFF1E9BE8.toInt()),
     ThemePreset("Бирюзовый", 0xFF00A6A6.toInt()),

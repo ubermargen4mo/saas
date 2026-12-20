@@ -3,25 +3,28 @@
 package com.hrips.browser
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -39,11 +42,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -92,6 +97,7 @@ internal fun SearchPage(store: Store, onBack: () -> Unit) {
 internal fun HomePage(app: HripsApp, onBack: () -> Unit) {
     val wallpaper = app.wallpaper
     PageScaffold("Внешний вид", onBack) {
+        GlassSection(app.store)
         ThemeColorSection(app.store)
         if (isWideWindow()) {
             val st = app.store
@@ -138,31 +144,70 @@ internal fun HomePage(app: HripsApp, onBack: () -> Unit) {
         SectionTitle("Иконка приложения")
         AppIconPicker()
 
+        DialGridSection(app.store)
+
         SectionTitle("Обои главной страницы")
         val cs = MaterialTheme.colorScheme
-        val img = wallpaper.image
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(HripsShapes.XL)
-                .background(Brush.verticalGradient(listOf(cs.primaryContainer, cs.tertiaryContainer))),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (img != null) {
-                Image(bitmap = img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            } else {
-                ShapeBadge(HripsIcons.Image, 72.dp, badge = Badge.FLOWER, container = cs.primary, content = cs.onPrimary)
+        val custom = wallpaper.custom
+        val dayPreview by produceState<ImageBitmap?>(null) { value = wallpaper.preview(dark = false, width = 640) }
+        val nightPreview by produceState<ImageBitmap?>(null) { value = wallpaper.preview(dark = true, width = 640) }
+        PreviewChoiceRow(
+            options = listOf(WALLPAPER_DEFAULT, WALLPAPER_CUSTOM, WALLPAPER_OFF),
+            isSelected = { wallpaper.mode == it },
+            label = {
+                when (it) {
+                    WALLPAPER_DEFAULT -> "Зимний лес"
+                    WALLPAPER_CUSTOM -> "Своё фото"
+                    else -> "Без обоев"
+                }
+            },
+            supporting = {
+                when (it) {
+                    WALLPAPER_DEFAULT -> "День и ночь по теме"
+                    WALLPAPER_CUSTOM -> if (custom == null) "Из галереи" else null
+                    else -> "Цвет темы"
+                }
+            },
+            onSelect = { if (it == WALLPAPER_CUSTOM && custom == null) wallpaper.pick?.invoke() else wallpaper.select(it) },
+        ) { v ->
+            when (v) {
+                WALLPAPER_DEFAULT -> Row(Modifier.fillMaxSize()) {
+                    // Половины одной сцены: слева день, справа ночь — сразу видно, что обои меняются с темой.
+                    listOf(dayPreview to Alignment.CenterStart, nightPreview to Alignment.CenterEnd).forEach { (img, align) ->
+                        Box(Modifier.weight(1f).fillMaxHeight().background(cs.surfaceContainerHigh)) {
+                            if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = align)
+                        }
+                    }
+                }
+                WALLPAPER_CUSTOM -> Box(
+                    Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(cs.primaryContainer, cs.tertiaryContainer))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (custom != null) {
+                        Image(custom.bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    } else {
+                        ShapeBadge(HripsIcons.Image, 44.dp, badge = Badge.FLOWER, container = cs.primary, content = cs.onPrimary)
+                    }
+                }
+                else -> Box(Modifier.fillMaxSize().background(cs.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+                    Image(
+                        painter = painterResource(R.drawable.logo_panda),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxWidth(0.5f),
+                        contentScale = ContentScale.Fit,
+                        colorFilter = ColorFilter.tint(cs.onSurfaceVariant),
+                    )
+                }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(
-                shapes = ButtonDefaults.shapes(),
-                onClick = { wallpaper.pick?.invoke() },
-                modifier = Modifier.weight(1f).height(52.dp),
-            ) { Text(if (img == null) "Выбрать фото" else "Заменить", style = MaterialTheme.typography.titleMedium) }
-            if (img != null) {
-                HripsTextButton(onClick = { wallpaper.clear() }, modifier = Modifier.height(52.dp)) { Text("Убрать фон") }
+        if (custom != null) {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    shapes = ButtonDefaults.shapes(),
+                    onClick = { wallpaper.pick?.invoke() },
+                    modifier = Modifier.weight(1f).height(52.dp),
+                ) { Text("Другое фото", style = MaterialTheme.typography.titleMedium) }
+                HripsTextButton(onClick = { wallpaper.removeCustom() }, modifier = Modifier.height(52.dp)) { Text("Удалить фото") }
             }
         }
     }

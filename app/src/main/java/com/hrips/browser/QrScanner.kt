@@ -2,6 +2,7 @@
 
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -148,7 +149,7 @@ fun QrScannerScreen(
                     HripsTextButton(onClick = {
                         runCatching {
                             context.startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri())
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                             )
                         }
@@ -185,7 +186,7 @@ private fun ResultPanel(text: String, onOpen: (String) -> Unit, onAgain: () -> U
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val url = remember(text) { qrAsUrl(text) }
-    val host = remember(url) { url?.let { runCatching { Uri.parse(it).host }.getOrNull() } }
+    val host = remember(url) { url?.let { runCatching { it.toUri().host }.getOrNull() } }
 
     Surface(
         modifier = modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
@@ -341,7 +342,7 @@ fun qrAsUrl(text: String): String? {
     if (t.isEmpty() || t.any { it.isWhitespace() }) return null
     return when {
         t.startsWith("http://", ignoreCase = true) || t.startsWith("https://", ignoreCase = true) ->
-            t.takeIf { runCatching { Uri.parse(it).host }.getOrNull().orEmpty().isNotEmpty() }
+            t.takeIf { runCatching { it.toUri().host }.getOrNull().orEmpty().isNotEmpty() }
         bareUrl.matches(t) -> "https://$t"
         else -> null
     }

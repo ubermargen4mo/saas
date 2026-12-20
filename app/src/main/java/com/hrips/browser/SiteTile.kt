@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.net.toUri
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -66,15 +67,15 @@ fun GlobeIcon(size: Dp, modifier: Modifier = Modifier) {
 
 @Composable
 fun TabSiteIcon(tab: Tab, size: Dp, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(size / 4)) {
-    // Своя загрузка иконки (корень сайта и до 6 файлов) отнимала бы канал у самой страницы: сеть только после загрузки.
-    Favicon(tab.url, size, fill = shape == CircleShape, shape = shape, network = !tab.loading) {
+    // В фоне или до загрузки страницы читаем локальную копию, не создавая трафик десятками вкладок.
+    Favicon(tab.url, size, fill = shape == CircleShape, shape = shape, network = !tab.loading && !tab.isSuspended && tab.isShown && !tab.isPrivate) {
         if (tab.loading && tab.title.isBlank()) GlobeIcon(size, modifier)
         else SiteTile(tab.url, tab.label(), size, modifier, shape)
     }
 }
 
 fun siteHue(url: String): Float {
-    val host = runCatching { Uri.parse(url).host }.getOrNull() ?: url
+    val host = runCatching { url.toUri().host }.getOrNull() ?: url
     val key = host.lowercase().removePrefix("www.").removePrefix("m.")
     return Math.floorMod(key.hashCode(), 360).toFloat()
 }

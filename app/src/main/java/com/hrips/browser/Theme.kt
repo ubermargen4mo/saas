@@ -1,7 +1,5 @@
 package com.hrips.browser
 
-import android.app.Activity
-import android.content.ContextWrapper
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import org.mozilla.geckoview.GeckoRuntimeSettings
@@ -12,14 +10,12 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.WindowInsetsControllerCompat
 
 private val PrivateSeed = Color(0xFF8B6CF0)
 
@@ -59,15 +55,6 @@ private fun darkSchemeFrom(seed: Color): ColorScheme {
     )
 }
 
-private fun ContextWrapper.findActivity(): Activity? {
-    var context = baseContext
-    while (context is ContextWrapper) {
-        if (context is Activity) return context
-        context = context.baseContext
-    }
-    return context as? Activity
-}
-
 private val PrivateScheme = darkSchemeFrom(PrivateSeed)
 
 internal fun defaultScheme(ctx: android.content.Context, dark: Boolean): ColorScheme =
@@ -86,9 +73,7 @@ fun HripsTheme(incognito: Boolean = false, seed: Int = THEME_AUTO, mode: Int = T
         THEME_MODE_DARK -> true
         else -> isSystemInDarkTheme()
     }
-    val dark = incognito || systemDark
     val ctx = LocalContext.current
-    val view = LocalView.current
     val scheme = remember(ctx, systemDark, incognito, seed) {
         when {
             incognito -> PrivateScheme
@@ -96,7 +81,7 @@ fun HripsTheme(incognito: Boolean = false, seed: Int = THEME_AUTO, mode: Int = T
             else -> defaultScheme(ctx, systemDark)
         }
     }
-    SideEffect {
+    LaunchedEffect(ctx, systemDark) {
         (ctx.applicationContext as? HripsApp)?.let { app ->
             val wanted = if (systemDark) GeckoRuntimeSettings.COLOR_SCHEME_DARK else GeckoRuntimeSettings.COLOR_SCHEME_LIGHT
             runCatching {
@@ -104,16 +89,10 @@ fun HripsTheme(incognito: Boolean = false, seed: Int = THEME_AUTO, mode: Int = T
                 if (settings.preferredColorScheme != wanted) settings.setPreferredColorScheme(wanted)
             }
         }
+    }
+    LaunchedEffect(scheme) {
         ErrorPages.updatePalette(scheme)
         GeckoColors.update(scheme)
-        if (!view.isInEditMode) {
-            val activity = (ctx as? android.app.Activity) ?: (ctx as? ContextWrapper)?.findActivity()
-            activity?.window?.let { window ->
-                val controller = WindowInsetsControllerCompat(window, view)
-                controller.isAppearanceLightStatusBars = !dark
-                controller.isAppearanceLightNavigationBars = !dark
-            }
-        }
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalAppDark provides systemDark) {
         MaterialExpressiveTheme(

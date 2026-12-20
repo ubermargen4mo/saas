@@ -1,5 +1,6 @@
 package com.hrips.browser
 
+import androidx.core.graphics.createBitmap
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -54,7 +55,7 @@ private fun scaleForThumbnail(full: Bitmap): Bitmap {
     val fullH = (w * full.height.toFloat() / full.width).toInt().coerceAtLeast(1)
     val h = fullH.coerceAtMost(w * MAX_HEIGHT_FACTOR)
     val srcH = if (h == fullH) full.height else (h.toFloat() * full.width / w).toInt().coerceIn(1, full.height)
-    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val out = createBitmap(w, h, Bitmap.Config.ARGB_8888)
     Canvas(out).drawBitmap(full, Rect(0, 0, full.width, srcH), Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
     return out
 }
@@ -154,7 +155,7 @@ private class ThumbnailCapture(
             gv.getLocationInWindow(loc)
             val w = CAPTURE_WIDTH
             val h = (w * gv.height.toFloat() / gv.width).toInt().coerceIn(1, w * MAX_HEIGHT_FACTOR)
-            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val bmp = createBitmap(w, h, Bitmap.Config.ARGB_8888)
             target = bmp
             val rect = Rect(loc[0], loc[1], loc[0] + gv.width, loc[1] + gv.height)
             PixelCopy.request(activity.window, rect, bmp, { result ->

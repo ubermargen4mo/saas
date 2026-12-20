@@ -27,7 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.selected
@@ -80,7 +80,7 @@ internal fun TabGridPage(
         onMoved = { id -> reorderInGrid(state, env, id) },
     )
     val swipeClose by remember(state) { derivedStateOf { !state.canScrollForward } }
-    val phone = LocalConfiguration.current.screenWidthDp < 600
+    val phone = LocalWindowInfo.current.containerDpSize.width < 600.dp
     val cardAspect = aspect.coerceIn(0.62f, 0.9f)
     val single = list.size == 1
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -125,7 +125,7 @@ internal fun TabGridPage(
                         corner = 20.dp,
                         onMoved = { reorderInGrid(state, env, t.id) },
                     )
-                    TabTitleRow(t, Modifier.fillMaxWidth().height(titleH), pinned = env.browser.store.isPinned(t.id))
+                    TabTitleRow(t, Modifier.fillMaxWidth().height(titleH).clickable { onOpen(i) }, pinned = env.browser.store.isPinned(t.id))
                 }
             }
         }
@@ -245,7 +245,7 @@ internal fun TabCardsPage(
                                 modifier = Modifier.fillMaxWidth().height(ch),
                                 big = true,
                             )
-                            TabTitleRow(t, Modifier.fillMaxWidth().height(titleH), pinned = env.browser.store.isPinned(t.id))
+                            TabTitleRow(t, Modifier.fillMaxWidth().height(titleH).clickable { onOpen(i) }, pinned = env.browser.store.isPinned(t.id))
                         }
                     }
                 }
