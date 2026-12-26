@@ -1,4 +1,4 @@
-# panda (ранее hrips)
+# Panda (ранее hrips)
 Браузер на GeckoView + Jetpack Compose (Material 3 Expressive).
 
 ## 1.0.3 Preview · Меню, стекло и фотографии
@@ -32,19 +32,13 @@ bash scripts/prepare-ublock.sh
 
 [Полная проверка 1.0.1](qa/REPORT.md) · [Стекло и превью 1.0.2](qa/glass/REPORT.md) · [Журнал изменений](CHANGES.md)
 
-## Автообновления и релизы
+## Ручная сборка APK через GitHub Actions
 
-- `geckoview-update.yml` ежедневно проверяет стабильную GeckoView. При обновлении меняет версию и при необходимости `compileSdk`, гоняет сборку, тесты и Lint, затем создаёт или обновляет один PR. Зелёный PR ставится в авто-слияние, красный остаётся черновиком. CI и сборка APK читают SDK из Gradle, поэтому обновлению движка не нужно редактировать workflows.
-- `dependency-automerge.yml` раз в три часа проверяет также **уже открытые** PR Dependabot. Обрабатывает только PR самого бота из этого репозитория, меняющие `build.gradle.kts` или `app/build.gradle.kts`, и только при зелёном CI на текущем коммите PR. PR с правками самих GitHub Actions не сливаются автоматически.
-- `.github/workflows/build.yml` после успешного CI на последнем пуше в `main` собирает APK с постоянным ключом, сверяет сертификат и публикует в Releases. Прогон на реальном Android не входит в этот CI. Ручная сборка без публикации по-прежнему доступна: Actions → Build APK → Run workflow, снять «Опубликовать релиз».
+В репозитории отключены автоматические проверки и обновления: загрузка коммитов и открытие PR сами по себе ничего не запускают. Нет расписаний, Dependabot-конфигурации и автоматического слияния PR.
 
-### Разовая настройка репозитория
+Чтобы собрать APK: откройте **Actions → Build APK → Run workflow**. После успешной сборки скачайте артефакт **`panda-apk`** внизу страницы запуска. Он содержит APK из `app/build/outputs/apk/release/`.
 
-1. Settings → General → Pull Requests: включить **Allow auto-merge** и **Allow squash merging**.
-2. Settings → Rules → Rulesets: создать активный branch ruleset для `main` (ветка по умолчанию). Включить Require a pull request before merging без обязательного approval и Require status checks to pass с проверкой `check` от GitHub Actions и опцией Require branches to be up to date before merging. Не давать токену автоматики обходить правила. Без этого ruleset автослияние остановится.
-3. Settings → Secrets and variables → Actions: добавить `UPDATE_TOKEN` как **fine-grained PAT для этого одного репозитория**, с `Contents: Read and write`, `Pull requests: Read and write`, `Actions: Read`. Использовать отдельную учётку автоматики, если есть. Следить за сроком токена или заменить его выпуском короткоживущего токена GitHub App. Стандартный `GITHUB_TOKEN` не подходит для цепочки обновление → CI → выпуск: события от него не запускают обычный CI.
-4. Для публикации нужны существующий ключ и секреты `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Публичный SHA-256 сертификата уже закреплён в workflow и сверён с опубликованным `build-208`. Без совпадения публикация остановится. Если секреты для этого ключа уже есть, заново их добавлять не нужно.
-5. Загрузить изменения в `main`; чтобы не ждать расписания, запустить **GeckoView update** и **Merge checked dependency updates** в Actions. Не сливать накопившиеся PR пачкой: зелёные подходящие попадут в автоматическую обработку. Конфликтные и красные потребуют исправления. Устаревший GeckoView PR с версией, уже включённой в `main`, можно закрыть после сверки.
+Сборка выполняется без секретов и постоянного ключа релиза, поэтому APK подписан тестовым debug-ключом. Он предназначен для проверки и не сможет обновить установленную версию, если она подписана другим ключом. Для обычной локальной сборки см. команды выше.
 
 ## Версии
 - Движок: `geckoVersion` в `app/build.gradle.kts` (стабильные версии; список на maven.mozilla.org).
