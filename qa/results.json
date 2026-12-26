@@ -1,0 +1,97 @@
+{
+  "suites": {
+    "before": {
+      "AddressInputTest": 7,
+      "ExitClearAndPushTest": 4,
+      "HistoryDatabaseTest": 3,
+      "KeepPageTest": 10,
+      "OpenInAppTest": 6,
+      "PaletteContrastTest": 2,
+      "PasswordUtilTest": 9,
+      "PromptOwnerTest": 5,
+      "PureUtilsTest": 4
+    },
+    "main": {
+      "AddressInputTest": 7,
+      "DownloadTransferTest": 12,
+      "ExitClearAndPushTest": 4,
+      "HistoryDatabaseTest": 3,
+      "KeepAliveServiceTest": 4,
+      "KeepPageTest": 12,
+      "OpenInAppTest": 6,
+      "PaletteContrastTest": 2,
+      "PasswordUtilTest": 9,
+      "PersistenceAndSearchTest": 5,
+      "PromptOwnerTest": 5,
+      "PureUtilsTest": 4,
+      "RestoreTest": 4
+    },
+    "ui": {
+      "CompactScreens": 1,
+      "PhoneScreens": 43,
+      "TabletScreens": 43
+    }
+  },
+  "sets": {
+    "before": 50,
+    "main": 77,
+    "ui": 87
+  },
+  "apk": {
+    "arm64-v8a": {
+      "size": 105047037,
+      "sha256": "6becb39571fe24f770ae4948c1d0582b35637000a21b117fb7dc653b2ef14ba5",
+      "sign": "3268fc6b712931c60ebffec5c3b76397e18c17b4a7d58d6e410ae5f93d6c3efc",
+      "dex": "10e7c1152dea406302ffaca1ca4a47bb94974a508d1416a62e8bc0f44318e0aa",
+      "arsc": "376fda262bc411578917ea4a7a81afa9fd8756f02d9862b333516b3e5d4aefd2",
+      "manifest": "ff7af827fc239f4d0f5b3bf3af49115cc4dd6f8db0e6f854d07c577769835961",
+      "file": "hrips-1.0.1-preview-arm64.apk"
+    },
+    "x86_64": {
+      "size": 110112767,
+      "sha256": "1ee0aecd7b5d4e4cd89389f2aba57d98e3e4c33ca13af49f08345903383b4ed6",
+      "sign": "3268fc6b712931c60ebffec5c3b76397e18c17b4a7d58d6e410ae5f93d6c3efc",
+      "dex": "10e7c1152dea406302ffaca1ca4a47bb94974a508d1416a62e8bc0f44318e0aa",
+      "arsc": "376fda262bc411578917ea4a7a81afa9fd8756f02d9862b333516b3e5d4aefd2",
+      "manifest": "ff7af827fc239f4d0f5b3bf3af49115cc4dd6f8db0e6f854d07c577769835961"
+    }
+  },
+  "screens": {
+    "phone": 41,
+    "tablet": 41,
+    "compact": 2
+  },
+  "lint": {
+    "before": {
+      "Warning": 129,
+      "Hint": 6
+    },
+    "after": {
+      "Warning": 4
+    }
+  },
+  "warnings": [
+    [
+      "OldTargetApi",
+      "build.gradle.kts",
+      "23"
+    ],
+    [
+      "AndroidGradlePluginVersion",
+      "gradle-wrapper.properties",
+      "4"
+    ],
+    [
+      "ExportedService",
+      "AndroidManifest.xml",
+      "170"
+    ],
+    [
+      "ClickableViewAccessibility",
+      "PrivateUi.kt",
+      "107"
+    ]
+  ],
+  "shaInput": "3a35d9a1f64374bc17d8e758488da3b1d207e985a3aaac6eb366b8ffe79f7ea3",
+  "cardY": 665
+}
