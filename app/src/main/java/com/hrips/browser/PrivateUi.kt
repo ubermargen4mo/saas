@@ -249,7 +249,7 @@ fun PrivateStartPage(
                         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                             val picker = engine != null && onPickEngine != null
                             if (engine != null && onPickEngine != null) {
-                                Box(Modifier.padding(start = 6.dp)) { EnginePicker(engine, glass = false, onPick = onPickEngine) }
+                                Box(Modifier.padding(start = HripsLayout.chipInset(searchHeight))) { EnginePicker(engine, glass = false, bar = searchHeight, onPick = onPickEngine) }
                             } else {
                                 Box(Modifier.width(56.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
                                     Icon(HripsIcons.Search, null, Modifier.size(24.dp), tint = cs.onSurfaceVariant)

@@ -19,7 +19,8 @@ import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Entry(val url: String, val title: String, val time: Long)
+/** [folder]: метка папки на главной, у истории и закладок пустая. */
+data class Entry(val url: String, val title: String, val time: Long, val folder: String = "")
 
 fun siteKey(url: String?): String? {
     val parsed = runCatching { url?.let(Uri::parse) }.getOrNull() ?: return null
@@ -81,6 +82,7 @@ const val PUSH_VIA_APP = 1
 
 const val TABS_STYLE_STRIP = 0
 const val TABS_STYLE_INLINE = 1
+const val TABS_STYLE_CLASSIC = 2
 const val TABS_BELOW = 0
 const val TABS_ABOVE = 1
 const val TABS_LEFT = 2
@@ -141,6 +143,9 @@ class Store(context: Context) {
     val bookmarks = mutableStateListOf<Entry>()
     internal val history = HistoryDatabase(context, listPrefs, prefs) { load("history", listPrefs.getString("history", null) ?: prefs.getString("history", "[]")) }
     val speedDial = mutableStateListOf<Entry>()
+
+    /** Названия папок на главной по их меткам, см. [DialItem]. */
+    internal val dialFolders = androidx.compose.runtime.mutableStateMapOf<String, String>()
     val searches = mutableStateListOf<String>()
 
     var suggestionsOn by mutableStateOf(prefs.getBoolean("suggest", true))
@@ -288,7 +293,7 @@ class Store(context: Context) {
         prefs.edit { if (uri == null) remove("dl_tree") else putString("dl_tree", uri) }
     }
 
-    var tabsStyle by mutableIntStateOf(prefs.getInt("tabs_style", TABS_STYLE_STRIP).coerceIn(TABS_STYLE_STRIP, TABS_STYLE_INLINE))
+    var tabsStyle by mutableIntStateOf(prefs.getInt("tabs_style", TABS_STYLE_STRIP).coerceIn(TABS_STYLE_STRIP, TABS_STYLE_CLASSIC))
         private set
 
     fun updateTabsStyle(v: Int) {
@@ -432,6 +437,50 @@ class Store(context: Context) {
     fun toggleToolbarPin(id: String) {
         if (!toolbarPins.remove(id)) toolbarPins.add(id)
         put("toolbar_pins", toolbarPins.joinToString(","))
+    }
+
+    /** Расширения, чьи значки вынесены на панель планшета. */
+    val extPins = mutableStateListOf<String>().apply { addAll(readStrings("ext_pins")) }
+
+    fun toggleExtPin(id: String) {
+        if (!extPins.remove(id)) extPins.add(id)
+        putStrings("ext_pins", extPins)
+    }
+
+    var extDeveloperMode by mutableStateOf(prefs.getBoolean("ext_developer", false))
+        private set
+
+    fun updateExtDeveloperMode(on: Boolean) {
+        extDeveloperMode = on
+        put("ext_developer", on)
+    }
+
+    var extUsbDebug by mutableStateOf(prefs.getBoolean("ext_usb_debug", false))
+        private set
+
+    fun updateExtUsbDebug(on: Boolean) {
+        extUsbDebug = on
+        put("ext_usb_debug", on)
+    }
+
+    var extUpdatedAt: Long = prefs.getLong("ext_updated_at", 0L)
+        private set
+
+    fun markExtUpdated(now: Long) {
+        extUpdatedAt = now
+        put("ext_updated_at", now)
+    }
+
+    fun extSource(id: String): ExtSource? =
+        prefs.getString("ext_source_$id", null)?.let { ExtSource(it.drop(1), it.startsWith("d")) }
+
+    fun setExtSource(id: String, source: ExtSource?) {
+        if (source == null) removePref("ext_source_$id") else put("ext_source_$id", (if (source.tree) "d" else "f") + source.uri)
+    }
+
+    fun forgetExt(id: String) {
+        if (id in extPins) toggleExtPin(id)
+        setExtSource(id, null)
     }
 
     var autoUpdate by mutableStateOf(prefs.getBoolean("auto_update", true))
@@ -636,6 +685,10 @@ class Store(context: Context) {
         bookmarks.addAll(load("bookmarks"))
         if (listPrefs.contains("dial")) {
             speedDial.addAll(load("dial"))
+            runCatching {
+                val names = JSONObject(listPrefs.getString("dial_folders", null) ?: "{}")
+                names.keys().forEach { dialFolders[it] = names.getString(it) }
+            }
         } else {
             speedDial.addAll(
                 listOf(
@@ -663,7 +716,7 @@ class Store(context: Context) {
             runCatching {
                 val o = arr.getJSONObject(it)
                 val url = o.optString("u").trim().takeIf { it.isNotBlank() } ?: return@runCatching null
-                Entry(url, o.optString("t"), o.optLong("d"))
+                Entry(url, o.optString("t"), o.optLong("d"), o.optString("f"))
             }.getOrNull()
         }
     }.getOrDefault(emptyList())
@@ -685,7 +738,7 @@ class Store(context: Context) {
                 listPrefs.edit {
                     batch.forEach { (key, safe) ->
                         val arr = JSONArray()
-                        safe.forEach { arr.put(JSONObject().put("u", it.url).put("t", it.title).put("d", it.time)) }
+                        safe.forEach { arr.put(JSONObject().put("u", it.url).put("t", it.title).put("d", it.time).apply { if (it.folder.isNotEmpty()) put("f", it.folder) }) }
                         putString(key, arr.toString())
                     }
                 }
@@ -749,8 +802,38 @@ class Store(context: Context) {
     }
 
     fun removeDial(e: Entry) {
-        speedDial.remove(e)
-        save("dial", speedDial)
+        if (e in speedDial) setDial(tidyDial(speedDial - e))
+    }
+
+    /** Меняет список целиком одним снимком: главная не видит промежуточных состояний. */
+    private fun setDial(list: List<Entry>, persist: Boolean = true) {
+        if (list == speedDial.toList()) return
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+            speedDial.clear()
+            speedDial.addAll(list)
+        }
+        if (persist) saveDial()
+    }
+
+    internal fun mergeDial(item: DialItem.Site, target: DialItem) {
+        setDial(mergeDial(speedDial.toList(), item.key, target.key, java.util.UUID.randomUUID().toString()))
+    }
+
+    internal fun takeFromFolder(e: Entry) = setDial(takeFromFolder(speedDial.toList(), e))
+
+    internal fun renameDialFolder(id: String, name: String) {
+        dialFolders[id] = name
+        saveDialFolders()
+    }
+
+    internal fun ungroupDial(id: String) = setDial(speedDial.map { if (it.folder == id) it.copy(folder = "") else it })
+
+    internal fun removeDialFolder(id: String) = setDial(speedDial.filter { it.folder != id })
+
+    private fun saveDialFolders() {
+        val used = speedDial.mapTo(HashSet()) { it.folder }
+        dialFolders.keys.toList().forEach { if (it !in used) dialFolders.remove(it) }
+        listPrefs.edit { putString("dial_folders", JSONObject(dialFolders.toMap()).toString()) }
     }
 
     fun updateDial(old: Entry, url: String, title: String) {
@@ -760,12 +843,14 @@ class Store(context: Context) {
         save("dial", speedDial)
     }
 
-    fun moveDial(from: Int, to: Int) {
-        if (from !in speedDial.indices || to !in speedDial.indices || from == to) return
-        speedDial.add(to, speedDial.removeAt(from))
-    }
+    /** Порядок во время перетаскивания. На диск он попадает в [saveDial], когда палец отпущен. */
+    internal fun moveDial(key: String, target: String, after: Boolean) =
+        setDial(moveDialItem(speedDial.toList(), key, target, after), persist = false)
 
-    fun saveDial() = save("dial", speedDial)
+    fun saveDial() {
+        save("dial", speedDial)
+        if (dialFolders.isNotEmpty()) saveDialFolders()
+    }
 
     @Volatile
     private var tabSavesBlocked = false

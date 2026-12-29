@@ -447,7 +447,7 @@ fun PasswordsScreen(vault: PasswordVault, onOpenSite: (String) -> Unit, onBack: 
             }
         }
         PwDialog.ExportWarning -> PwConfirmDialog(
-            icon = HripsIcons.Share,
+            icon = HripsIcons.Export,
             title = "Выгрузить пароли в файл?",
             text = "Пароли запишутся в обычный CSV-файл без шифрования: любой, кто получит файл, увидит их все. Храните его в надёжном месте и удалите после использования.",
             confirmLabel = "Продолжить",
@@ -457,7 +457,7 @@ fun PasswordsScreen(vault: PasswordVault, onOpenSite: (String) -> Unit, onBack: 
             gate.require("Выгрузка паролей") { exportLauncher.launch("panda-passwords.csv") }
         }
         PwDialog.ImportInfo -> PwConfirmDialog(
-            icon = HripsIcons.Save,
+            icon = HripsIcons.Import,
             title = "Импорт из CSV",
             text = "Выберите CSV-файл, выгруженный из Chrome, Firefox, Edge, Bitwarden и других менеджеров. Уже сохранённые записи не перезаписываются. После импорта удалите файл: пароли в нём не защищены.",
             confirmLabel = "Выбрать файл",
@@ -520,8 +520,8 @@ private fun PasswordsHome(
             Box {
                 IconButton(onClick = { menu = true }) { Icon(HripsIcons.More, "Ещё") }
                 HripsDropdown(expanded = menu, onDismissRequest = { menu = false }) {
-                    PwMenuItem("Импорт из CSV", HripsIcons.Save) { menu = false; onImport() }
-                    PwMenuItem("Экспорт в CSV", HripsIcons.Share, all.isNotEmpty()) { menu = false; onExport() }
+                    PwMenuItem("Импорт из CSV", HripsIcons.Import) { menu = false; onImport() }
+                    PwMenuItem("Экспорт в CSV", HripsIcons.Export, all.isNotEmpty()) { menu = false; onExport() }
                     PwMenuItem("Не сохранять для сайтов", HripsIcons.Block) { menu = false; onNever() }
                     PwMenuItem("Удалить все", HripsIcons.Trash, all.isNotEmpty()) { menu = false; onDeleteAll() }
                 }

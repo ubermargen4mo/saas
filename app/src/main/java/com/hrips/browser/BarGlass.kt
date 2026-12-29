@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntSize
@@ -123,12 +124,55 @@ internal fun SiteBarTheme(tab: Tab, glass: Boolean, content: @Composable () -> U
 
 /** While the next site loads the previous colour stays, otherwise the bar would blink with the browser theme. */
 @Composable
-private fun barSite(tab: Tab): Color? {
+private fun barSite(tab: Tab, top: Boolean = false): Color? {
     val last = remember(tab.id) { arrayOfNulls<Color>(1) }
     val own = !tab.home && !tab.errorPage && !tab.isPrivate
-    val now = if (own) tab.bottomColor ?: tab.themeColor else null
+    val now = if (own) (if (top) null else tab.bottomColor) ?: tab.themeColor else null
     if (now != null || !own || !tab.loading) last[0] = now
     return last[0]
+}
+
+/** Is the bar over a page of colour [site] light? The same answer the bar itself gives. */
+internal fun siteIsLight(site: Color, glass: Boolean, top: Boolean): Boolean = when {
+    glass -> site.luminance() > 0.4f
+    top -> site.luminance() > 0.179f
+    else -> siteCapsule(site).first.luminance() > 0.179f
+}
+
+/** Is the opened search of [tab] light? Null: as the browser theme. For the system bar icons, outside composition. */
+internal fun siteSearchLight(tab: Tab, glass: Boolean, top: Boolean): Boolean? {
+    if (tab.home || tab.errorPage || tab.isPrivate) return null
+    val site = (if (top) null else tab.bottomColor) ?: tab.themeColor ?: return null
+    return siteIsLight(site, glass, top)
+}
+
+/**
+ * The opened search is light or dark after the address it grows from, not after the browser theme. It is the browser's
+ * own light or dark palette, so every colour pair in it is readable. [content] keeps its place (and the typed text)
+ * when the site changes colour. Menus and sheets still follow the browser theme.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun AddressSearchTheme(tab: Tab, glass: Boolean, top: Boolean, seed: Int, content: @Composable () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val appDark = isAppDark()
+    val dark = barSite(tab, top)?.let { !siteIsLight(it, glass, top) } ?: appDark
+    val ctx = LocalContext.current
+    val scheme = remember(cs, ctx, dark, appDark, seed) { if (dark == appDark) cs else appScheme(ctx, dark, seed) }
+    val ink = if (scheme === cs) LocalContentColor.current else scheme.onSurface
+    MaterialExpressiveTheme(
+        colorScheme = scheme,
+        motionScheme = MaterialTheme.motionScheme,
+        shapes = MaterialTheme.shapes,
+        typography = MaterialTheme.typography,
+    ) {
+        CompositionLocalProvider(
+            LocalAppDark provides dark,
+            LocalContentColor provides ink,
+            LocalIndication provides remember(ink) { PressHighlight(ink) },
+            content = content,
+        )
+    }
 }
 
 private val LightInk = Color(0xFFF2F2F5)
@@ -148,7 +192,7 @@ internal fun siteBarScheme(cs: ColorScheme, site: Color, glass: Boolean): ColorS
     val fg: Color
     val capsule: Color
     if (glass) {
-        val light = site.luminance() > 0.4f
+        val light = siteIsLight(site, glass = true, top = false)
         if (light == cs.surface.luminance() > 0.18f) return cs
         bg = if (light) Color(0xFFF4F4F7) else Color(0xFF1E1F24)
         fg = if (light) DarkInk else LightInk
@@ -245,8 +289,11 @@ internal class GlassScene(val page: GraphicsLayer, val frost: GraphicsLayer, val
 
     val frostArea: Rect? by derivedStateOf(structuralEqualityPolicy()) {
         if (spec == null) null
-        else if (!strip.isEmpty) frostBounds(listOf(strip), source, spec.pad)
-        else frostBounds(lenses.filter { it.shown() && !it.bounds.isEmpty }.map { it.bounds }, source, spec.pad)
+        else {
+            // The tablet's find bar hangs below the header strip: its capsules need the frost too.
+            val own = lenses.filter { it.shown() && !it.bounds.isEmpty }.map { it.bounds }
+            frostBounds(if (strip.isEmpty) own else own + strip, source, spec.pad)
+        }
     }
 
     /** What the frost was last recorded for. Its display list points to the live page, so new page frames need no recording. */

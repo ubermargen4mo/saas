@@ -177,7 +177,7 @@ internal fun EmptyTabs(priv: Boolean, searching: Boolean, onNew: () -> Unit, mod
         verticalArrangement = Arrangement.Center,
     ) {
         EmptyState(
-            icon = if (searching) HripsIcons.Search else if (priv) HripsIcons.Mask else HripsIcons.StackedTabs,
+            icon = if (searching) HripsIcons.Search else if (priv) HripsIcons.Mask else HripsIcons.NewTab,
             title = when {
                 searching -> "Ничего не найдено"
                 priv -> "Нет приватных вкладок"

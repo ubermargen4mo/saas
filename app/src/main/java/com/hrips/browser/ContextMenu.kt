@@ -142,7 +142,7 @@ private fun ContextMenuContent(info: ContextInfo, browser: Browser, onDismiss: (
                 add(MenuEntry(HripsIcons.Share, "Поделиться") { share(l) })
             },
             more = buildList {
-                if (isHttp(l)) add(MenuEntry(HripsIcons.Save, "Скачать по ссылке") { browser.saveUrl(l, info.baseUri, priv) })
+                if (isHttp(l)) add(MenuEntry(HripsIcons.Download, "Скачать по ссылке") { browser.saveUrl(l, info.baseUri, priv) })
             },
         )
     }
@@ -153,13 +153,13 @@ private fun ContextMenuContent(info: ContextInfo, browser: Browser, onDismiss: (
                 val lens = if (engine.host == "www.google.com") "Lens" else "Найти"
                 ActSet(
                     quick = listOf(
-                        MenuEntry(HripsIcons.Save, "Сохранить") { browser.saveUrl(best ?: m, info.baseUri, priv) },
+                        MenuEntry(HripsIcons.Download, "Сохранить") { browser.saveUrl(best ?: m, info.baseUri, priv) },
                         MenuEntry(HripsIcons.Copy, "Копировать") { copyImage(ctx.applicationContext, browser, best ?: m, info.baseUri) },
                         MenuEntry(HripsIcons.Share, "Поделиться") { shareImage(ctx.applicationContext, browser, best ?: m, info.baseUri) },
-                        MenuEntry(HripsIcons.Search, lens) { browser.newTab(ImageSearch.byUrl(SearchEngines.current, best ?: m), incognito = priv) },
+                        MenuEntry(HripsIcons.ImageSearch, lens) { browser.newTab(ImageSearch.byUrl(SearchEngines.current, best ?: m), incognito = priv) },
                     ),
                     more = listOf(
-                        MenuEntry(HripsIcons.Open, "Открыть в новой вкладке") { browser.newTab(best ?: m, incognito = priv) },
+                        MenuEntry(HripsIcons.OpenTab, "Открыть в новой вкладке") { browser.newTab(best ?: m, incognito = priv) },
                         MenuEntry(HripsIcons.Link, "Копировать адрес изображения") { copy(best ?: m, "Адрес скопирован") },
                     ),
                 )
@@ -167,7 +167,7 @@ private fun ContextMenuContent(info: ContextInfo, browser: Browser, onDismiss: (
             mediaHttp -> ActSet(
                 quick = listOf(
                     MenuEntry(HripsIcons.Add, "Открыть") { browser.newTab(m, incognito = priv) },
-                    MenuEntry(HripsIcons.Save, "Сохранить") { browser.saveUrl(m, info.baseUri, priv) },
+                    MenuEntry(HripsIcons.Download, "Сохранить") { browser.saveUrl(m, info.baseUri, priv) },
                     MenuEntry(HripsIcons.Link, "Адрес") { copy(m, "Адрес скопирован") },
                     MenuEntry(HripsIcons.Share, "Поделиться") { share(m) },
                 ),
@@ -251,7 +251,7 @@ private fun ContextMenuContent(info: ContextInfo, browser: Browser, onDismiss: (
     }
     if (isImage) {
         val viewerActions = if (mediaHttp && media != null) listOf(
-            ViewerAction(HripsIcons.Save, "Сохранить") { browser.saveUrl(best ?: media, info.baseUri, priv) },
+            ViewerAction(HripsIcons.Download, "Сохранить") { browser.saveUrl(best ?: media, info.baseUri, priv) },
             ViewerAction(HripsIcons.Share, "Поделиться") { shareImage(ctx.applicationContext, browser, best ?: media, info.baseUri) },
         ) else emptyList()
         PictureWindow(preview, label, onDismiss, viewerActions, actions)

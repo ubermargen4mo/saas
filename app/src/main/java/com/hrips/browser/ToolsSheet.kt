@@ -7,7 +7,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -16,7 +15,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -45,8 +43,8 @@ internal fun ToolsSheet(
             val pin = !large && maxHeight >= 320.dp
             val library: @Composable () -> Unit = {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DockButton(HripsIcons.Star, "Закладки", Modifier.weight(1f), onClick = action { onLibrary(0) })
-                    DockButton(HripsIcons.StackedTabs, "Вкладки", Modifier.weight(1f), browser.tabs.size, action(onTabs))
+                    DockButton("Закладки", Modifier.weight(1f), action { onLibrary(0) }) { Icon(HripsIcons.Star, null, Modifier.size(24.dp), tint = cs.primary) }
+                    DockButton("Вкладки", Modifier.weight(1f), action(onTabs)) { TabsIcon(browser.tabs.size, "${browser.tabs.size}", tint = cs.primary) }
                 }
             }
             Column(Modifier.fillMaxWidth()) {
@@ -102,7 +100,7 @@ internal fun ToolsSheet(
 private class Quick(val icon: ImageVector, val title: String, val run: () -> Unit)
 
 @Composable
-private fun DockButton(icon: ImageVector, title: String, modifier: Modifier, count: Int? = null, onClick: () -> Unit) {
+private fun DockButton(title: String, modifier: Modifier, onClick: () -> Unit, icon: @Composable () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Column(
         modifier.fillMaxHeight().clip(RoundedCornerShape(21.dp)).background(cs.primary.copy(alpha = 0.105f))
@@ -110,15 +108,7 @@ private fun DockButton(icon: ImageVector, title: String, modifier: Modifier, cou
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Icon(icon, null, Modifier.size(22.dp), tint = cs.primary)
-            if (count != null) {
-                Text(
-                    count.toString(), Modifier.background(cs.primary, CircleShape).padding(horizontal = 6.dp, vertical = 1.dp),
-                    color = cs.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
-                )
-            }
-        }
+        icon()
         Text(title, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, color = cs.onSurface)
     }
 }

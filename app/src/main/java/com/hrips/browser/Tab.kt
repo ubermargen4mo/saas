@@ -94,6 +94,7 @@ class Tab(
     private val visited: (Array<String>, (BooleanArray) -> Unit) -> Unit = { urls, done -> done(BooleanArray(urls.size)) },
     /** Сессия закрыта или выгружена: её незаданные вопросы и запросы разрешений нужно снять. */
     private val onSessionGone: (GeckoSession) -> Unit = {},
+    private val onSessionCreated: (GeckoSession) -> Unit = {},
 ) {
     val id: String = tabId
 
@@ -467,6 +468,7 @@ class Tab(
             .usePrivateMode(isPrivate)
         contextId?.let { settings.contextId(it) }
         val s = GeckoSession(settings.build())
+        onSessionCreated(s)
         if (!isPrivate) PictureHints.register(s, id)
         ThemeColor.register(s, id) { c, b ->
             if (s === session) {

@@ -27,7 +27,7 @@ internal val settingsIndex = listOf(
     SettingEntry("Ярлыки", "плитки значки главная телефон планшет", SettingsPage.HOME),
     SettingEntry("Ярлыков в ряд", "столбцы сетка плитки", SettingsPage.HOME),
     SettingEntry("Размер значков", "плитки ярлыки крупные мелкие", SettingsPage.HOME),
-    SettingEntry(TABLET_TABS, "панель полоса сверху снизу слева скрыть показывать", SettingsPage.HOME),
+    SettingEntry(TABLET_TABS, "панель полоса сверху снизу слева скрыть показывать классические обычные вид", SettingsPage.HOME),
     SettingEntry("Жидкое стекло", "матовое размытие прозрачность преломление дисперсия нижняя панель капсула", SettingsPage.HOME),
     SettingEntry("Панель браузера", "нижняя верхняя шапка блик световой контур кнопка вкладок справа сворачивать прокрутка стекло", SettingsPage.HOME),
     SettingEntry("Иконка приложения", "значок лого icon светлая тёмная", SettingsPage.HOME),

@@ -232,17 +232,28 @@ fun SearchPanel(
         )
     }
 
-    Surface(if (floating) Modifier.fillMaxWidth() else Modifier.fillMaxSize(), color = cs.surface) {
+    // Высота как у строки, из которой поле раскрылось: на телефоне нижняя панель, на планшете шапка.
+    val bar = if (floating) HeaderBar * LocalDensity.current.fontScale.coerceIn(1f, 1.6f) else HripsLayout.BarHeight
+    val chip = HripsLayout.chip(bar)
+    val inset = HripsLayout.chipInset(bar)
+    Surface(
+        if (floating) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
+        color = if (floating) Color.Transparent else cs.surface, contentColor = cs.onSurface,
+    ) {
         // На планшете подсказки не растягиваются на всю ширину экрана: колонка как у страниц настроек, по центру.
         Column(
             if (floating) Modifier.fillMaxWidth().padding(horizontal = 12.dp)
             else Modifier.fillMaxSize().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = HripsLayout.PageMaxWidth + 24.dp).fillMaxWidth()
                 .statusBarsPadding().imePadding().padding(horizontal = 12.dp),
         ) {
-            Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Surface(shape = CircleShape, color = cs.surfaceContainerHigh, modifier = Modifier.weight(1f)) {
-                    Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        EnginePicker(engine, glass = store.glass.enabled) { engine = it; focus.requestFocus() }
+            Row(Modifier.padding(vertical = if (floating) SearchCardTop else 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = CircleShape, color = glassControlFill(cs, cs.surfaceContainerHigh),
+                    border = if (store.glass.enabled) glassEdge(cs) else null,
+                    modifier = Modifier.weight(1f).height(bar),
+                ) {
+                    Row(Modifier.fillMaxSize().padding(start = inset), verticalAlignment = Alignment.CenterVertically) {
+                        EnginePicker(engine, glass = store.glass.enabled, bar = bar) { engine = it; focus.requestFocus() }
                         BasicTextField(
                             state = input,
                             lineLimits = TextFieldLineLimits.SingleLine,
@@ -263,8 +274,11 @@ fun SearchPanel(
                                 }
                             },
                         )
-                        FilledIconButton(onClick = { submit(text) }, enabled = text.isNotBlank()) {
-                            Icon(HripsIcons.Search, "Найти")
+                        // Место под палец 48 dp кнопка получает сама, раскладку строки оно раздувать не должно.
+                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                            FilledIconButton(onClick = { submit(text) }, enabled = text.isNotBlank(), modifier = Modifier.padding(end = inset).size(chip)) {
+                                Icon(HripsIcons.Search, "Найти", Modifier.size(20.dp))
+                            }
                         }
                     }
                 }
@@ -301,7 +315,7 @@ fun SearchPanel(
                                 headlineContent = { Text(t.label(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 supportingContent = { Text("Перейти на вкладку · " + (t.siteHost() ?: t.url), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingContent = { TabSiteIcon(t, 32.dp, shape = CircleShape) },
-                                trailingContent = { Icon(HripsIcons.StackedTabs, null, Modifier.size(20.dp), tint = cs.onSurfaceVariant) },
+                                trailingContent = { Icon(HripsIcons.OpenTab, null, Modifier.size(20.dp), tint = cs.onSurfaceVariant) },
                                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             )
                         }
@@ -368,6 +382,9 @@ fun SearchPanel(
     }
 }
 
+/** Поле в карточке планшета отступает сверху как адрес в шапке, поэтому раскрывается ровно на его месте. */
+internal val SearchCardTop = 6.dp
+
 /** Открытая страница под строкой адреса: скопировать или отправить ссылку в одно нажатие. */
 @Composable
 private fun PageCard(page: Tab, onCopy: () -> Unit, onShare: () -> Unit) {
@@ -389,7 +406,8 @@ private fun PageCard(page: Tab, onCopy: () -> Unit, onShare: () -> Unit) {
 }
 
 @Composable
-fun EnginePicker(current: SearchEngine, glass: Boolean, onPick: (SearchEngine) -> Unit) {
+fun EnginePicker(current: SearchEngine, glass: Boolean, bar: Dp = HripsLayout.BarHeight, onPick: (SearchEngine) -> Unit) {
+    val chip = HripsLayout.chip(bar)
     val cs = MaterialTheme.colorScheme
     var open by remember { mutableStateOf(false) }
     val rotation = animateFloatAsState(
@@ -409,15 +427,17 @@ fun EnginePicker(current: SearchEngine, glass: Boolean, onPick: (SearchEngine) -
             },
             label = "engineChip",
         )
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Surface(
             onClick = { open = true },
             shape = CircleShape,
             color = fill,
             contentColor = ink,
             border = if (glass) BorderStroke(1.dp, ink.copy(alpha = 0.10f)) else null,
+            modifier = Modifier.height(chip),
         ) {
-            Row(Modifier.padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                EngineLogo(current, 26.dp)
+            Row(Modifier.padding(start = 4.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                EngineLogo(current, chip - 8.dp)
                 Spacer(Modifier.width(2.dp))
                 Icon(
                     HripsIcons.ChevronDown,
@@ -426,6 +446,7 @@ fun EnginePicker(current: SearchEngine, glass: Boolean, onPick: (SearchEngine) -
                     tint = ink.copy(alpha = 0.72f),
                 )
             }
+        }
         }
         HripsDropdown(
             expanded = open,
@@ -452,7 +473,7 @@ fun EnginePicker(current: SearchEngine, glass: Boolean, onPick: (SearchEngine) -
                         EngineLogo(e, 32.dp)
                         Spacer(Modifier.width(14.dp))
                         Text(e.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        if (selected) Icon(HripsIcons.Check, null, Modifier.padding(start = 12.dp).size(20.dp))
+                        if (selected) Icon(HripsIcons.Check, null, Modifier.padding(start = 12.dp).size(20.dp), tint = cs.primary)
                     }
                 }
             }

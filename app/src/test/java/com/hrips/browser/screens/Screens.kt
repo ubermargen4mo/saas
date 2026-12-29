@@ -5,7 +5,12 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 
+import androidx.compose.ui.test.performScrollTo
 import com.hrips.browser.ContextInfo
+import com.hrips.browser.DlStatus
+import com.hrips.browser.DownloadItem
+import com.hrips.browser.GlassStyle
+import com.hrips.browser.TABS_STYLE_CLASSIC
 import com.hrips.browser.PendingDownload
 import com.hrips.browser.PermissionRequest
 import org.junit.Test
@@ -174,6 +179,88 @@ abstract class Screens(device: String, private val wide: Boolean) : Tour(device)
         }
         openTabs()
         shot("37_tabs_cards")
+    }
+
+    private fun someTabs() {
+        pageTab("https://github.com/mozilla/gecko-dev", "mozilla/gecko-dev: Read-only Git mirror")
+        pageTab("https://habr.com/ru/articles/", "Статьи / Хабр")
+        pageTab("https://ru.wikipedia.org/wiki/Android", "Android — Википедия")
+        pageTab("https://www.youtube.com/watch?v=1", "Lo-fi beats to relax/study to")
+        browser.currentIndex = browser.tabs.size - 2
+    }
+
+    @Test fun s41_classic_tabs() {
+        if (!wide) return
+        start { b -> b.store.updateTabsStyle(TABS_STYLE_CLASSIC); someTabs() }
+        shot("41_classic_tabs")
+        click("Новая вкладка", desc = true)
+        check(browser.current.home && browser.tabs.size == 6)
+        shot("41b_classic_home")
+        click("Закрыть вкладку: Начальная страница", desc = true)
+        check(browser.tabs.size == 5)
+    }
+
+    @Test fun s42_classic_many_dark() {
+        if (!wide) return
+        start(dark = true) { b ->
+            b.store.updateTabsStyle(TABS_STYLE_CLASSIC)
+            repeat(4) { someTabs() }
+        }
+        shot("42_classic_many_dark")
+    }
+
+    @Test fun s43_classic_glass() {
+        if (!wide) return
+        start { b ->
+            b.store.updateTabsStyle(TABS_STYLE_CLASSIC)
+            b.store.updateGlass(GlassStyle(enabled = true))
+            someTabs()
+        }
+        shot("43_classic_glass")
+    }
+
+    @Test fun s44_classic_site_color() {
+        if (!wide) return
+        start { b -> b.store.updateTabsStyle(TABS_STYLE_CLASSIC); someTabs() }
+        compose.runOnIdle { setState(browser.current, "themeColor", androidx.compose.ui.graphics.Color(0xFF1F6FEB)) }
+        shot("44_classic_site_color")
+    }
+
+    @Test fun s45_settings_tabs() {
+        if (!wide) return
+        settings("Внешний вид")
+        compose.onNodeWithText("Классические").performScrollTo()
+        click("Классические")
+        check(browser.store.tabsStyle == TABS_STYLE_CLASSIC)
+        shot("45_settings_tabs")
+    }
+
+    @Test fun s46_home_with_tabs() {
+        start { someTabs(); it.newTab() }
+        shot("46_home_with_tabs")
+    }
+
+    /** Число в кнопке вкладок, книга режима чтения и полоска под значком загрузки. */
+    @Test fun s47_bar_icons() {
+        start { b ->
+            someTabs()
+            repeat(8) { pageTab("https://example.com/$it", "Страница $it") }
+            setState(b.current, "readerActive", true)
+            b.store.updateGlass(b.store.glass.copy(enabled = true, tabsFirst = true))
+            b.downloads.items.add(DownloadItem(1, "Отчёт.pdf", "application/pdf").apply { total = 100; done = 60; status = DlStatus.RUNNING })
+        }
+        check(has("Вкладки: ${browser.tabs.size}", desc = true))
+        shot("47_bar_icons")
+        browser.newTab()
+        shot("47b_bar_icons_home")
+    }
+
+    @Test fun s48_group_icons() {
+        start { someTabs() }
+        openTabs()
+        click(app.store.personalName)
+        shot("48_group_menu")
+        check(has("Новая группа"))
     }
 
     @Test fun s38_tools_dark() { start(dark = true); menu(); shot("38_tools_dark") }

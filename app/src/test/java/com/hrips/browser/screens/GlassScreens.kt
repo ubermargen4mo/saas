@@ -123,7 +123,7 @@ class GlassScreens : Tour("glass") {
                 PictureWindow(ready, "Tide", {}) {
                     androidx.compose.foundation.layout.Column(Modifier.padding(vertical = 10.dp)) {
                         Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                            PrimaryAction(HripsIcons.Save, "Сохранить ${ready.resolution}") { saved = true }
+                            PrimaryAction(HripsIcons.Download, "Сохранить ${ready.resolution}") { saved = true }
                         }
                         ActionLine(HripsIcons.Add, "Открыть в новой вкладке", onClick = {})
                         ActionLine(HripsIcons.Copy, "Скопировать изображение", onClick = {})

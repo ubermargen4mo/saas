@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,10 +74,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInRoot
@@ -180,14 +180,14 @@ fun DownloadsButton(
             linger = false
         }
     }
-    val ringOn = (busy || linger) && fx.flight == null
-    val ringScale by animateFloatAsState(
-        if (ringOn) 1f else 0.6f,
+    val lineOn = (busy || linger) && fx.flight == null
+    val lineScale by animateFloatAsState(
+        if (lineOn) 1f else 0.6f,
         spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMediumLow),
-        label = "ringScale",
+        label = "lineScale",
     )
-    val ringAlpha by animateFloatAsState(if (ringOn) 1f else 0f, tween(220), label = "ringAlpha")
-    val ringShown by remember { derivedStateOf { ringAlpha > 0.01f } }
+    val lineAlpha by animateFloatAsState(if (lineOn) 1f else 0f, tween(220), label = "lineAlpha")
+    val lineShown by remember { derivedStateOf { lineAlpha > 0.01f } }
 
     val pulse = remember { Animatable(1f) }
     LaunchedEffect(fx.pulse) {
@@ -214,47 +214,55 @@ fun DownloadsButton(
             .graphicsLayer { scaleX = pulse.value; scaleY = pulse.value },
         contentAlignment = Alignment.Center,
     ) {
-        if (ringShown) {
-            DownloadRing(
+        if (lineShown) {
+            DownloadLine(
                 progress = progress,
                 modifier = Modifier
-                    .size(RING_SIZE)
-                    .graphicsLayer { scaleX = ringScale; scaleY = ringScale; alpha = ringAlpha },
+                    .align(Alignment.Center)
+                    .offset(y = LINE_DROP)
+                    .size(LINE_WIDTH, LINE_THICK)
+                    .graphicsLayer { scaleX = lineScale; alpha = lineAlpha },
             )
         }
+        // Значок приподнимается и освобождает место полоске хода.
+        val glyph = Modifier.size(ICON_SIZE).graphicsLayer { translationY = -ICON_LIFT.toPx() * lineAlpha }
         if (barStyle) {
-            BarButton(onClick = onClick, modifier = Modifier.size(size)) { Icon(icon, description, Modifier.size(ICON_SIZE)) }
+            BarButton(onClick = onClick, modifier = Modifier.size(size)) { Icon(icon, description, glyph) }
         } else {
-            IconButton(onClick = onClick, modifier = Modifier.size(size)) { Icon(icon, description, Modifier.size(ICON_SIZE)) }
+            IconButton(onClick = onClick, modifier = Modifier.size(size)) { Icon(icon, description, glyph) }
         }
     }
 }
 
 private val ICON_SIZE = 24.dp
-private val RING_SIZE = 32.dp
-private const val RING_THICK = 2.5f
+private val ICON_LIFT = 3.dp
+private val LINE_WIDTH = 20.dp
+private val LINE_THICK = 3.dp
+private val LINE_DROP = 12.5.dp
 
+/** Ход загрузки под значком. Пока размер файла неизвестен, по полоске бежит отрезок. */
 @Composable
-internal fun DownloadRing(progress: Float, modifier: Modifier = Modifier) {
+private fun DownloadLine(progress: Float, modifier: Modifier = Modifier) {
     val color = MaterialTheme.colorScheme.primary
-    val track = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-    val shown by animateFloatAsState(progress.coerceAtLeast(0f), tween(350), label = "ringProgress")
-    val rotation = if (progress < 0f) {
-        rememberInfiniteTransition(label = "ringSpin").animateFloat(
-            0f, 360f,
+    val shown by animateFloatAsState(progress.coerceIn(0f, 1f), tween(350), label = "lineProgress")
+    val run = if (progress < 0f) {
+        rememberInfiniteTransition(label = "lineRun").animateFloat(
+            0f, 1f,
             infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
-            label = "rot",
+            label = "run",
         )
     } else null
     Canvas(modifier) {
-        val w = RING_THICK.dp.toPx()
-        val topLeft = Offset(w / 2, w / 2)
-        val arc = Size(size.width - w, size.height - w)
-        drawArc(track, 0f, 360f, false, topLeft, arc, style = Stroke(w))
-        if (progress < 0f) {
-            drawArc(color, rotation?.value ?: 0f, 110f, false, topLeft, arc, style = Stroke(w, cap = StrokeCap.Round))
+        val round = CornerRadius(size.height / 2)
+        drawRoundRect(color.copy(alpha = 0.22f), cornerRadius = round)
+        if (run != null) {
+            val part = size.width * 0.4f
+            val from = (size.width + part) * run.value - part
+            val left = from.coerceAtLeast(0f)
+            val right = (from + part).coerceAtMost(size.width)
+            if (right > left) drawRoundRect(color, Offset(left, 0f), Size(right - left, size.height), round)
         } else {
-            drawArc(color, -90f, 360f * shown.coerceAtLeast(0.03f), false, topLeft, arc, style = Stroke(w, cap = StrokeCap.Round))
+            drawRoundRect(color, Offset.Zero, Size((size.width * shown).coerceAtLeast(size.height), size.height), round)
         }
     }
 }
@@ -431,7 +439,7 @@ fun AnimatedDownloadsSlot(
     size: Dp = 48.dp,
     centered: Boolean = false,
     barStyle: Boolean = false,
-    icon: ImageVector = HripsIcons.ArrowDown,
+    icon: ImageVector = HripsIcons.Download,
 ) {
     val fx = downloads.fx
     val live = downloads.items.any { downloads.isOngoing(it) } || fx.flight != null

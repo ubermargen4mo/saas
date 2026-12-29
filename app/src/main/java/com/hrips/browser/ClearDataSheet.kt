@@ -75,8 +75,8 @@ internal fun ClearDataSheet(browser: Browser, onDismiss: () -> Unit) {
             SectionTitle("Что удалить")
             Group(
                 { s -> PanelSwitch("История и запросы", historyNote, history, { history = it }, icon = HripsIcons.History, shape = s) },
-                { s -> PanelSwitch("Cookies и данные сайтов", "Все cookies и локальные данные всех сайтов (localStorage и т.п.). Число записей не считается", cookies, { cookies = it }, icon = HripsIcons.Globe, shape = s) },
-                { s -> PanelSwitch("Кэш и превью вкладок", cacheNote, cache, { cache = it }, icon = HripsIcons.Package, shape = s) },
+                { s -> PanelSwitch("Cookies и данные сайтов", "Все cookies и локальные данные всех сайтов (localStorage и т.п.). Число записей не считается", cookies, { cookies = it }, icon = HripsIcons.Cookie, shape = s) },
+                { s -> PanelSwitch("Кэш и превью вкладок", cacheNote, cache, { cache = it }, icon = HripsIcons.Storage, shape = s) },
             )
             Reveal(cookies) {
                 Callout("Cookies и данные сайтов: вы выйдете из аккаунтов на сайтах, push-подписки сайтов снимутся", Modifier.padding(top = 12.dp), icon = HripsIcons.Alert)

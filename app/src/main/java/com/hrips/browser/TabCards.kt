@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialShapes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -56,8 +58,8 @@ private fun rememberPicked(tab: Tab, env: SwitcherEnv): State<Boolean> =
     remember(env, tab.id) { derivedStateOf { env.selecting && tab.id in env.picked } }
 
 /**
- * Карточка вкладки: сверху значок, название и крестик, под ними превью. Кнопка не закрывает страницу,
- * а текущая вкладка видна по цвету всей карточки. [headerH] входит в высоту карточки.
+ * Карточка вкладки: страница занимает её целиком, крестик лежит поверх в углу, значок и название стоят
+ * мелкой строкой под ней. [captionH] входит в высоту. Текущую вкладку выделяет только рамка.
  */
 @Composable
 internal fun TabCard(
@@ -66,7 +68,7 @@ internal fun TabCard(
     env: SwitcherEnv,
     onOpen: () -> Unit,
     onClose: () -> Unit,
-    headerH: Dp,
+    captionH: Dp,
     modifier: Modifier = Modifier,
     big: Boolean = false,
     onMoved: (() -> Unit)? = null,
@@ -76,20 +78,9 @@ internal fun TabCard(
     val preview = rememberCardHolder(tab, env)
     val picked by rememberPicked(tab, env)
     val pinned = env.browser.store.isPinned(tab.id)
-    val outer = if (big) 26.dp else 22.dp
-    val shape = remember(outer) { RoundedCornerShape(outer) }
-    val inner = remember(outer) { RoundedCornerShape(outer - CARD_INSET) }
+    val shape = if (big) BigCardShape else CardShape
     val accent = if (tab.isPrivate) cs.tertiary else cs.primary
-    val fill = when {
-        !selected -> cs.surfaceContainerHigh
-        tab.isPrivate -> cs.tertiaryContainer
-        else -> cs.primaryContainer
-    }
-    val ink = when {
-        !selected -> cs.onSurface
-        tab.isPrivate -> cs.onTertiaryContainer
-        else -> cs.onPrimaryContainer
-    }
+    val marked = selected || picked
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val press = animateFloatAsState(if (pressed) 0.97f else 1f, if (pressed) HripsMotion.pressDown() else HripsMotion.pressRelease(), label = "tabCardPress")
@@ -97,40 +88,53 @@ internal fun TabCard(
         modifier
             .onPlaced { card.c = it }
             .graphicsLayer { scaleX = press.value; scaleY = press.value }
-            .clip(shape)
-            .background(fill)
-            .then(if (selected || picked) Modifier.border(2.dp, accent, shape) else Modifier)
             .semantics { this.selected = selected }
             .tabHold(env, tab, card, onMoved, onClose)
-            .clickable(interactionSource = source, indication = LocalIndication.current, onClick = onOpen),
+            .clickable(interactionSource = source, indication = null, onClick = onOpen),
     ) {
-        Row(Modifier.fillMaxWidth().height(headerH).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            TabIcon(tab, 20.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                tab.label(), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelLarge, color = ink,
-                modifier = Modifier.weight(1f),
-            )
-            if (pinned) {
-                Spacer(Modifier.width(4.dp))
-                Icon(HripsIcons.TabPin, "Закреплена", Modifier.size(14.dp), tint = ink.copy(alpha = 0.72f))
-            }
-            if (env.selecting) SelectBadge(picked) else CloseTabButton(tab, ink, onClose = onClose)
-        }
         Box(
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(start = CARD_INSET, end = CARD_INSET, bottom = CARD_INSET)
                 .onPlaced { preview.c = it }
-                .clip(inner)
-                .background(cs.surfaceContainerLowest),
-        ) { TabPreview(tab, mini = false, small = !big, modifier = Modifier.fillMaxSize()) }
+                .clip(shape)
+                .background(cs.surfaceContainerLowest)
+                .indication(source, LocalIndication.current)
+                .border(if (marked) 2.5.dp else 0.5.dp, if (marked) accent else cs.onSurface.copy(alpha = 0.14f), shape),
+        ) {
+            TabPreview(tab, mini = false, small = !big, modifier = Modifier.fillMaxSize())
+            if (env.selecting) SelectBadge(picked, Modifier.align(Alignment.TopEnd))
+            else CloseTabButton(tab, Modifier.align(Alignment.TopEnd), onClose)
+        }
+        Row(
+            Modifier.fillMaxWidth().height(captionH).padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            TabIcon(tab, 16.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                tab.label(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelMedium, color = cs.onSurface,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (pinned) {
+                Spacer(Modifier.width(4.dp))
+                Icon(HripsIcons.TabPin, "Закреплена", Modifier.size(12.dp), tint = cs.onSurfaceVariant)
+            }
+        }
     }
 }
 
-private val CARD_INSET = 4.dp
+/** Высота строки названия под карточкой. Крупный шрифт системы ей не тесен. */
+@Composable
+internal fun captionHeight(): Dp = 30.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
+
+// Те же радиусы берёт полёт страницы в карточку (cardCorner в TabSwitcher).
+internal const val CARD_CORNER = 18f
+internal const val BIG_CARD_CORNER = 22f
+private val CardShape = RoundedCornerShape(CARD_CORNER.dp)
+private val BigCardShape = RoundedCornerShape(BIG_CARD_CORNER.dp)
 
 @Composable
 internal fun TabRow(

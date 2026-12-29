@@ -157,22 +157,24 @@ internal fun SwipeToClose(onClose: () -> Unit, modifier: Modifier = Modifier, co
     ) { content() }
 }
 
+/** Крестик лежит на странице любого цвета, поэтому у него своя плотная подложка. */
 @Composable
-internal fun CloseTabButton(tab: Tab, ink: Color, modifier: Modifier = Modifier, onClose: () -> Unit) {
+internal fun CloseTabButton(tab: Tab, modifier: Modifier = Modifier, onClose: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     Box(
         modifier
             .size(44.dp)
-            .clip(CircleShape)
-            .clickable {
+            .clickable(interactionSource = null, indication = null) {
                 runCatching { haptic.performHapticFeedback(HapticFeedbackType.Confirm) }
                 onClose()
             }
-            .semantics { contentDescription = "Закрыть вкладку: ${tab.label()}" },
-        contentAlignment = Alignment.Center,
+            .semantics { contentDescription = "Закрыть вкладку: ${tab.label()}" }
+            .padding(7.dp),
+        contentAlignment = Alignment.TopEnd,
     ) {
-        Box(Modifier.size(26.dp).background(ink.copy(alpha = 0.10f), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(HripsIcons.Close, null, Modifier.size(14.dp), tint = ink)
+        Box(Modifier.size(24.dp).background(cs.surface.copy(alpha = 0.88f), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(HripsIcons.Close, null, Modifier.size(14.dp), tint = cs.onSurface)
         }
     }
 }

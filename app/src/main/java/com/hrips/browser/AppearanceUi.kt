@@ -51,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -322,6 +323,10 @@ internal fun TabsMock(style: Int, pos: Int, modifier: Modifier = Modifier, showT
                     if (showTabs) InlineRow(u, c) else ToolbarRow(u, c)
                     PageMock(u, c)
                 }
+                style == TABS_STYLE_CLASSIC && showTabs -> {
+                    ClassicRows(u, c)
+                    PageMock(u, c)
+                }
                 !showTabs -> {
                     ToolbarRow(u, c)
                     PageMock(u, c)
@@ -402,6 +407,17 @@ private fun SideTabs(u: Dp, c: MockColors) {
         Spacer(Modifier.weight(1f))
         Pill(u * 8f, u * 0.8f, c.off, Modifier.padding(start = u * 1.2f, bottom = u * 0.8f))
     }
+}
+
+@Composable
+private fun ClassicRows(u: Dp, c: MockColors) {
+    Row(Modifier.fillMaxWidth().height(u * 5f).padding(start = u * 2.5f), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(u * 25f).fillMaxHeight().drawBehind { drawPath(classicTabPath(size, (u * 1.6f).toPx(), (u * 1.6f).toPx()), c.tile) }, contentAlignment = Alignment.CenterStart) {
+            Pill(u * 13f, u * 1.1f, c.on, Modifier.padding(start = u * 3f))
+        }
+        repeat(2) { Pill(u * 13f, u * 1.1f, c.off, Modifier.padding(start = u * 4.5f)) }
+    }
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(u * 1.6f)).background(c.tile).padding(u * 1f)) { ToolbarRow(u, c) }
 }
 
 @Composable

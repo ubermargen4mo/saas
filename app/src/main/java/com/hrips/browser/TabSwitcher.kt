@@ -254,7 +254,7 @@ fun TabSwitcher(browser: Browser, onClose: () -> Unit, onHistory: () -> Unit) {
     }
 
     val reveal = LocalRevealProgress.current
-    SideEffect { origins.cardCorner = when (view) { 1 -> 18f; 2 -> 22f; else -> 16f } }
+    SideEffect { origins.cardCorner = when (view) { 1 -> CARD_CORNER; 2 -> BIG_CARD_CORNER; else -> 16f } }
     val density = LocalDensity.current
     val window = LocalWindowInfo.current.containerSize
     val statusPx = WindowInsets.statusBars.getTop(density)

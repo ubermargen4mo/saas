@@ -21,7 +21,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-private val GROUP_ICONS get() = listOf(HripsIcons.Home, HripsIcons.Folder, HripsIcons.Star, HripsIcons.Globe, HripsIcons.Layers, HripsIcons.Grid, HripsIcons.Person)
+// Номер значка хранится у группы: новые дописываются только в конец.
+private val GROUP_ICONS get() = listOf(
+    HripsIcons.Home, HripsIcons.Folder, HripsIcons.Star, HripsIcons.Globe, HripsIcons.Layers, HripsIcons.Grid, HripsIcons.Person,
+    HripsIcons.Work, HripsIcons.Cart, HripsIcons.Heart, HripsIcons.Reader, HripsIcons.Video, HripsIcons.Audio, HripsIcons.Image,
+)
 
 internal fun groupIcon(i: Int) = GROUP_ICONS[i.coerceIn(0, GROUP_ICONS.lastIndex)]
 
@@ -69,8 +73,8 @@ internal fun GroupPill(privatePage: Boolean, store: Store, onGroup: (String) -> 
                         MenuEntry(groupIcon(g.icon), g.name, checked = !privatePage && g.id == active, onClick = act { onGroup(g.id) })
                     },
                     buildList {
-                        add(MenuEntry(HripsIcons.Add, "Новая группа", onClick = act { creating = true }))
-                        if (!privatePage) add(MenuEntry(HripsIcons.Settings, "Изменить группу", onClick = act { editing = active }))
+                        add(MenuEntry(HripsIcons.FolderAdd, "Новая группа", onClick = act { creating = true }))
+                        if (!privatePage) add(MenuEntry(HripsIcons.Pencil, "Изменить группу", onClick = act { editing = active }))
                     },
                 ),
             )

@@ -50,7 +50,10 @@ internal fun panelFill(cs: ColorScheme): Color {
 }
 
 /** No edge by default; a lit glass rim with the glass option. */
-internal fun panelEdge(cs: ColorScheme): BorderStroke? = if (!PanelGlass.on) null else BorderStroke(
+internal fun panelEdge(cs: ColorScheme): BorderStroke? = if (PanelGlass.on) glassEdge(cs) else null
+
+/** The rim itself, for controls that are glass even without «Окна и меню», such as the opened address field. */
+internal fun glassEdge(cs: ColorScheme) = BorderStroke(
     0.8.dp,
     Brush.linearGradient(
         listOf(

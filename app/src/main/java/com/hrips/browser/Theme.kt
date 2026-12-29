@@ -61,6 +61,9 @@ private val PrivateScheme = darkSchemeFrom(PrivateSeed)
 internal fun defaultScheme(ctx: android.content.Context, dark: Boolean): ColorScheme =
     if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
 
+internal fun appScheme(ctx: android.content.Context, dark: Boolean, seed: Int): ColorScheme =
+    if (seed != THEME_AUTO) seedScheme(Color(seed), dark) else defaultScheme(ctx, dark)
+
 internal val LocalAppDark = androidx.compose.runtime.compositionLocalOf<Boolean?> { null }
 
 @Composable
@@ -76,11 +79,7 @@ fun HripsTheme(incognito: Boolean = false, seed: Int = THEME_AUTO, mode: Int = T
     }
     val ctx = LocalContext.current
     val scheme = remember(ctx, systemDark, incognito, seed) {
-        when {
-            incognito -> PrivateScheme
-            seed != THEME_AUTO -> seedScheme(Color(seed), systemDark)
-            else -> defaultScheme(ctx, systemDark)
-        }
+        if (incognito) PrivateScheme else appScheme(ctx, systemDark, seed)
     }
     LaunchedEffect(ctx, systemDark) {
         (ctx.applicationContext as? HripsApp)?.let { app ->

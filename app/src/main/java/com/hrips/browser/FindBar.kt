@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,6 +33,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -91,39 +91,40 @@ internal fun rememberFinder(tab: Tab): FinderState {
 }
 
 @Composable
-internal fun FindBottomBar(tab: Tab, onClose: () -> Unit, modifier: Modifier = Modifier) {
+internal fun FindBottomBar(
+    tab: Tab,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** То же стекло, что у панели адреса. Тему (цвет сайта) задаёт тот, кто показывает строку. */
+    glass: BarGlass? = null,
+    height: Dp = HripsLayout.BarHeight,
+) {
     val finder = rememberFinder(tab)
     val cs = MaterialTheme.colorScheme
-    val palette = rememberBarPalette()
+    val palette = rememberBarPalette(glass)
     val focus = remember { FocusRequester() }
     LaunchedEffect(tab.id, tab.session) { focus.requestFocus() }
     BackHandler { onClose() }
 
-    val findStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = HripsLayout.FindTextSp.sp)
+    val findStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = HripsLayout.BarTextSp.sp)
     val hasQuery = finder.query.isNotEmpty()
 
     Row(
-        modifier.fillMaxWidth().padding(horizontal = HripsLayout.BarMargin),
+        modifier.fillMaxWidth().padding(horizontal = HripsLayout.BarSideMargin),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PressSurface(
-            shape = CircleShape,
-            color = cs.primary,
-            contentColor = cs.onPrimary,
-            shadowElevation = 6.dp,
-            modifier = Modifier.size(HripsLayout.FindCircle),
-        ) {
+        BarPill(palette, Modifier.size(height)) {
             BarButton(onClick = onClose, modifier = Modifier.fillMaxSize()) {
-                Icon(HripsIcons.Check.variant(2.3f), "Готово", Modifier.size(28.dp))
+                Icon(HripsIcons.Check.variant(2.2f), "Готово", Modifier.size(26.dp))
             }
         }
         Spacer(Modifier.width(8.dp))
 
-        BarPill(palette, pressHost = false, modifier = Modifier.weight(1f).height(HripsLayout.FindPill)) {
+        BarPill(palette, pressHost = false, modifier = Modifier.weight(1f).height(height)) {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     HripsIcons.Search, null,
-                    Modifier.padding(start = 9.dp).size(22.dp),
+                    Modifier.padding(start = 14.dp).size(22.dp),
                     tint = cs.onSurfaceVariant,
                 )
                 BasicTextField(
@@ -134,7 +135,7 @@ internal fun FindBottomBar(tab: Tab, onClose: () -> Unit, modifier: Modifier = M
                     cursorBrush = SolidColor(cs.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { finder.next() }),
-                    modifier = Modifier.weight(1f).padding(start = 9.dp, end = 8.dp).focusRequester(focus),
+                    modifier = Modifier.weight(1f).padding(start = 10.dp, end = 8.dp).focusRequester(focus),
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (!hasQuery) {
@@ -157,10 +158,10 @@ internal fun FindBottomBar(tab: Tab, onClose: () -> Unit, modifier: Modifier = M
                         maxLines = 1,
                         modifier = Modifier.padding(horizontal = 6.dp),
                     )
-                    BarButton(onClick = { finder.updateQuery("") }, modifier = Modifier.size(32.dp)) {
+                    BarButton(onClick = { finder.updateQuery("") }, modifier = Modifier.size(HripsLayout.chip(height))) {
                         Icon(HripsIcons.Close, "Очистить", Modifier.size(18.dp), tint = cs.onSurfaceVariant)
                     }
-                    Spacer(Modifier.width(2.dp))
+                    Spacer(Modifier.width(HripsLayout.chipInset(height)))
                 } else {
                     Spacer(Modifier.width(12.dp))
                 }
@@ -169,8 +170,8 @@ internal fun FindBottomBar(tab: Tab, onClose: () -> Unit, modifier: Modifier = M
         Spacer(Modifier.width(8.dp))
 
         BarPill(palette) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val step = Modifier.size(width = 32.dp, height = HripsLayout.FindPill)
+            Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                val step = Modifier.size(width = 40.dp, height = height)
                 BarButton(onClick = finder::previous, enabled = hasQuery, modifier = step) {
                     Icon(HripsIcons.ChevronDown, "Предыдущее", Modifier.size(26.dp).rotate(180f))
                 }

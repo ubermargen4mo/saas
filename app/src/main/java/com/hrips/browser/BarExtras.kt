@@ -269,7 +269,8 @@ internal fun SearchDropdown(visible: Boolean, onDismiss: () -> Unit, content: @C
         Box(Modifier.fillMaxSize().imePadding().navigationBarsPadding()) {
             Surface(
                 shape = PanelShape,
-                color = cs.surface,
+                color = panelFill(cs),
+                border = panelEdge(cs),
                 contentColor = cs.onSurface,
                 shadowElevation = 12.dp,
                 modifier = Modifier
@@ -280,7 +281,7 @@ internal fun SearchDropdown(visible: Boolean, onDismiss: () -> Unit, content: @C
                         // Поле внутри карточки отступает на 12 dp, поэтому ложится ровно на адресную строку.
                         val want = maxOf((a?.width ?: 0f) + 24.dp.toPx(), 560.dp.toPx()).coerceAtMost(720.dp.toPx())
                         val w = want.roundToInt().coerceAtMost(room)
-                        val top = (((a?.top ?: 0f) - base.y) - 8.dp.toPx()).roundToInt()
+                        val top = (((a?.top ?: 0f) - base.y) - SearchCardTop.toPx()).roundToInt()
                             .coerceAtLeast(status.getTop(this)).coerceAtMost(constraints.maxHeight)
                         val h = (constraints.maxHeight - top - side).coerceIn(0, 600.dp.roundToPx())
                         val p = measurable.measure(Constraints(minWidth = w, maxWidth = w, minHeight = 0, maxHeight = h))

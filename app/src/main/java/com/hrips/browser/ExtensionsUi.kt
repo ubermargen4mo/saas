@@ -17,12 +17,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -34,7 +35,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,10 +45,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -60,11 +62,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
-import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebExtension
 import java.util.Locale
 import kotlin.math.abs
@@ -112,7 +110,8 @@ private class ExtBtn(
 )
 
 @Composable
-private fun ExtIconWithBadge(ext: WebExtension, action: WebExtension.Action?, size: Dp) {
+internal fun ExtIconWithBadge(ext: WebExtension, action: WebExtension.Action?, size: Dp) {
+    val small = size < 32.dp
     Box {
         ExtIcon(ext, action, size)
         val text = action?.badgeText
@@ -122,10 +121,12 @@ private fun ExtIconWithBadge(ext: WebExtension, action: WebExtension.Action?, si
             Surface(
                 shape = CircleShape,
                 color = bg?.let { Color(it) } ?: MaterialTheme.colorScheme.primary,
-                modifier = Modifier.align(Alignment.TopEnd),
+                // У маленького значка счётчик уходит за край, иначе закрывает его целиком.
+                modifier = if (small) Modifier.align(Alignment.TopEnd).offset(6.dp, (-5).dp) else Modifier.align(Alignment.TopEnd),
             ) {
                 Text(
-                    text, Modifier.padding(horizontal = 5.dp, vertical = 1.dp), maxLines = 1, fontSize = 10.sp,
+                    text, Modifier.padding(horizontal = if (small) 3.dp else 5.dp, vertical = if (small) 0.dp else 1.dp), maxLines = 1,
+                    fontSize = if (small) 8.sp else 10.sp, lineHeight = if (small) 11.sp else 14.sp,
                     color = fg?.let { Color(it) } ?: MaterialTheme.colorScheme.onPrimary,
                 )
             }
@@ -133,23 +134,25 @@ private fun ExtIconWithBadge(ext: WebExtension, action: WebExtension.Action?, si
     }
 }
 
-private fun displayName(ext: WebExtension) = ext.metaData.name?.takeIf { it.isNotBlank() } ?: ext.id
-
-private fun canOpen(ext: WebExtension, action: WebExtension.Action?, isPrivate: Boolean): Boolean {
+internal fun canOpen(ext: WebExtension, action: WebExtension.Action?, isPrivate: Boolean): Boolean {
     val md = ext.metaData
     return md.enabled && !(isPrivate && !md.allowedInPrivateBrowsing) && action != null && action.enabled != false
 }
 
 @Composable
-fun ExtensionsScreen(
+internal fun ExtensionsScreen(
     extensions: Extensions,
     isPrivate: Boolean,
     startOnStore: Boolean,
     onBack: () -> Unit,
+    files: ExtFileActions,
+    onOpenStore: () -> Unit,
+    focus: String? = null,
 ) {
     var tab by remember { mutableIntStateOf(if (startOnStore) 1 else 0) }
-    var toRemove by remember { mutableStateOf<WebExtension?>(null) }
-    var expanded by remember { mutableStateOf<String?>(null) }
+    var expanded by remember { mutableStateOf(focus) }
+    var askDeveloper by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
 
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<AmoAddon>>(emptyList()) }
@@ -167,8 +170,13 @@ fun ExtensionsScreen(
         loading = false
     }
 
-    val installed = extensions.installed
-    val mine = installed.filter { !it.isBuiltIn || it.id == AdBlock.EXTENSION_ID }
+    val mine = extensions.visible
+    val listState = rememberLazyListState()
+    // «Подробности» из меню: карточка раскрыта, список сразу стоит на ней (первая строка это заголовок).
+    LaunchedEffect(focus) {
+        val i = mine.indexOfFirst { it.id == focus }
+        if (i >= 0) listState.scrollToItem(i + 1)
+    }
     val toggle: (String) -> Unit = { id -> expanded = if (expanded == id) null else id }
 
     var shown by remember { mutableIntStateOf(tab) }
@@ -202,6 +210,28 @@ fun ExtensionsScreen(
     ListPage(
         title = "Расширения",
         onBack = onBack,
+        listState = listState,
+        actions = {
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(HripsIcons.More, "Действия с расширениями") }
+                SegMenuPopup(menu, { menu = false }, rememberAnchorMenuPosition(), TransformOrigin(0.9f, 0f)) {
+                    val act: (() -> Unit) -> () -> Unit = { run -> { menu = false; run() } }
+                    SegMenuColumn(
+                        listOf(
+                            listOf(
+                                MenuEntry(HripsIcons.Refresh, "Проверить обновления", enabled = !extensions.updating, onClick = act { extensions.checkUpdates(manual = true) }),
+                                MenuEntry(HripsIcons.OpenTab, "Открыть addons.mozilla.org", onClick = act(onOpenStore)),
+                            ),
+                            listOf(
+                                MenuEntry(HripsIcons.Import, "Установить из файла…", onClick = act(files.pickFile)),
+                                MenuEntry(HripsIcons.Export, "Сохранить копию всех…", enabled = mine.any { !it.isBuiltIn }, onClick = act(files.backup)),
+                                MenuEntry(HripsIcons.Restore, "Восстановить из копии…", onClick = act(files.pickFile)),
+                            ),
+                        ),
+                    )
+                }
+            }
+        },
         header = {
             Box(Modifier.widthIn(max = HripsLayout.PageMaxWidth).fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
                 PillTabs(listOf("Установленные (${mine.size})", "Каталог"), tab, { tab = it })
@@ -225,22 +255,38 @@ fun ExtensionsScreen(
                 }
             } else {
                 item(key = "h-mine") { ExtHeader("Ваши расширения") }
-                extGroup(mine, extensions, isPrivate, expanded, toggle, onClose = onBack) { toRemove = it }
+                extGroup(mine, extensions, isPrivate, expanded, toggle, onClose = onBack, files = files) { extensions.removing = it }
+            }
+            item(key = "developer") {
+                Column(Modifier.widthIn(max = HripsLayout.PageMaxWidth).fillMaxWidth()) {
+                    DeveloperSection(extensions, files) { askDeveloper = true }
+                }
             }
         } else {
+            item(key = "site") {
+                PanelItem(
+                    "Открыть addons.mozilla.org", Modifier.widthIn(max = HripsLayout.PageMaxWidth).padding(bottom = 8.dp),
+                    subtitle = "Отзывы, снимки и установка прямо с сайта", icon = HripsIcons.Globe, nav = true, onClick = onOpenStore,
+                )
+            }
             storeItems(extensions, query, { query = it }, results, loading, failed) { reload++ }
         }
     }
     }
 
-    toRemove?.let { ext ->
+    if (askDeveloper) {
         HripsDialog(
-            icon = HripsIcons.Trash,
-            onDismissRequest = { toRemove = null },
-            title = { Text("Удалить «${displayName(ext)}»?") },
-            text = { Text("Расширение и его данные будут удалены с этого устройства.") },
-            confirmButton = { HripsTextButton(onClick = { extensions.uninstall(ext); toRemove = null }) { Text("Удалить") } },
-            dismissButton = { HripsTextButton(onClick = { toRemove = null }) { Text("Отмена") } },
+            icon = HripsIcons.Alert,
+            onDismissRequest = { askDeveloper = false },
+            title = { Text("Включить режим разработчика?") },
+            text = {
+                Text(
+                    "Браузер перестанет проверять подпись Mozilla у расширений. Неподписанное расширение никто не проверял: " +
+                        "оно может читать страницы, пароли и переписку. Ставьте только то, что написали сами или чему доверяете.",
+                )
+            },
+            confirmButton = { HripsTextButton(onClick = { askDeveloper = false; extensions.setDeveloperMode(true) }) { Text("Включить") } },
+            dismissButton = { HripsTextButton(onClick = { askDeveloper = false }) { Text("Отмена") } },
         )
     }
 }
@@ -277,6 +323,7 @@ private fun LazyListScope.extGroup(
     expanded: String?,
     onToggle: (String) -> Unit,
     onClose: () -> Unit,
+    files: ExtFileActions,
     onRemove: (WebExtension) -> Unit,
 ) {
     itemsIndexed(list, key = { _, e -> e.id }) { i, ext ->
@@ -285,7 +332,9 @@ private fun LazyListScope.extGroup(
                 ext, extensions, isPrivate, segCorners(list.size, 1, i, 28.dp, 8.dp), expanded == ext.id,
                 onToggle = { onToggle(ext.id) },
                 onOpen = { onClose(); extensions.actions[ext.id]?.click() },
+                onLeave = onClose,
                 onRemove = { onRemove(ext) },
+                onExport = { files.export(ext) },
             )
         }
     }
@@ -300,8 +349,11 @@ private fun InstalledCard(
     expanded: Boolean,
     onToggle: () -> Unit,
     onOpen: () -> Unit,
+    onLeave: () -> Unit,
     onRemove: () -> Unit,
+    onExport: () -> Unit,
 ) {
+    val context = LocalContext.current.applicationContext
     val cs = MaterialTheme.colorScheme
     val md = ext.metaData
     val action = extensions.actions[ext.id]
@@ -309,8 +361,9 @@ private fun InstalledCard(
     val locked = ext.isBuiltIn || ext.id == AdBlock.EXTENSION_ID
     val sub = listOfNotNull(
         md.version.takeIf { it.isNotBlank() }?.let { "v$it" },
+        if (extensions.sourceOf(ext.id) != null) "из файла" else null,
         when {
-            !md.enabled -> "выключено"
+            !md.enabled -> disabledReason(md.disabledFlags)
             isPrivate && !md.allowedInPrivateBrowsing -> "выключено в приватных вкладках"
             action == null -> "работает в фоне"
             else -> null
@@ -362,28 +415,108 @@ private fun InstalledCard(
                             )
                         }
                     }
+                    ExtensionPermissions(ext, extensions)
+                    if (extensions.developerMode && !locked) {
+                        Text("ID: ${ext.id}", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    }
+                    val extra = buildList {
+                        if (extensions.developerMode && extensions.sourceOf(ext.id) != null) {
+                            add(ExtBtn("Перезагрузить", HripsIcons.Refresh, cs.surfaceContainerHighest, cs.onSurface) { ExtensionFiles.reload(context, extensions, ext.id) })
+                        }
+                        if (!locked) add(ExtBtn("Экспорт", HripsIcons.Export, cs.surfaceContainerHighest, cs.onSurface, onExport))
+                        md.amoListingUrl?.takeIf { it.startsWith("https://") }?.let { url ->
+                            add(ExtBtn("На сайте", HripsIcons.OpenTab, cs.surfaceContainerHighest, cs.onSurface) { onLeave(); extensions.openTab(url, true, false) })
+                        }
+                    }
+                    ExtButtons(extra)
                     val buttons = buildList {
                         if (usable) add(ExtBtn("Открыть", HripsIcons.Open, cs.primary, cs.onPrimary, onOpen))
                         md.optionsPageUrl?.takeIf { it.isNotBlank() }?.let { url ->
-                            add(ExtBtn("Настройки", HripsIcons.Settings, cs.surfaceContainerHighest, cs.onSurface) { extensions.openTab(url, true, false) })
+                            add(ExtBtn("Настройки", HripsIcons.Settings, cs.surfaceContainerHighest, cs.onSurface) { onLeave(); extensions.openTab(url, true, false) })
                         }
                         if (!locked) add(ExtBtn("Удалить", HripsIcons.Trash, cs.surfaceContainerHighest, cs.error, onRemove))
                     }
-                    if (buttons.isNotEmpty()) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            buttons.forEachIndexed { i, btn ->
-                                ToolButton(
-                                    btn.label, if (buttons.size >= 3) null else btn.icon, btn.container, btn.content,
-                                    segCorners(buttons.size, buttons.size, i, 24.dp, 8.dp), Modifier.weight(1f), height = 48.dp,
-                                    onClick = btn.onClick,
-                                )
-                            }
-                        }
-                    }
+                    ExtButtons(buttons)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ExtButtons(buttons: List<ExtBtn>) {
+    if (buttons.isEmpty()) return
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        buttons.forEachIndexed { i, btn ->
+            ToolButton(
+                btn.label, if (buttons.size >= 3) null else btn.icon, btn.container, btn.content,
+                segCorners(buttons.size, buttons.size, i, 24.dp, 8.dp), Modifier.weight(1f), height = 48.dp,
+                onClick = btn.onClick,
+            )
+        }
+    }
+}
+
+internal fun disabledReason(flags: Int): String = when {
+    flags and WebExtension.DisabledFlags.SIGNATURE != 0 -> "выключено: нет подписи Mozilla"
+    flags and WebExtension.DisabledFlags.BLOCKLIST != 0 -> "заблокировано Mozilla"
+    flags and WebExtension.DisabledFlags.APP_VERSION != 0 -> "выключено: не подходит этой версии браузера"
+    else -> "выключено"
+}
+
+/** Обязательные разрешения списком, необязательные выключателями. */
+@Composable
+private fun ExtensionPermissions(ext: WebExtension, extensions: Extensions) {
+    if (ext.isBuiltIn) return
+    val cs = MaterialTheme.colorScheme
+    val md = ext.metaData
+    val required = remember(ext) { md.requiredPermissions.mapNotNull { permissionLabel(it) }.distinct() + originLines(md.requiredOrigins.toList()) }
+    val optional = remember(ext) {
+        md.optionalPermissions.mapNotNull { p -> permissionLabel(p)?.let { Triple(it, listOf(p), emptyList<String>()) } } +
+            md.optionalOrigins.map { o -> Triple(originLines(listOf(o)).firstOrNull() ?: o, emptyList<String>(), listOf(o)) }
+    }
+    if (required.isEmpty() && optional.isEmpty()) return
+    Surface(shape = HripsShapes.M, color = cs.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Разрешения", style = MaterialTheme.typography.bodyLarge)
+            required.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
+            optional.forEach { (label, permissions, origins) ->
+                val on = permissions.all { it in md.grantedOptionalPermissions } && origins.all { it in md.grantedOptionalOrigins }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    HripsSwitch(
+                        checked = on, onCheckedChange = { extensions.setOptional(ext, permissions, origins, it) },
+                        modifier = Modifier.semantics { contentDescription = label },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeveloperSection(extensions: Extensions, files: ExtFileActions, onEnable: () -> Unit) {
+    val on = extensions.developerMode
+    ExtHeader("Для разработчиков")
+    val rows = buildList<@Composable (Shape) -> Unit> {
+        add { shape ->
+            PanelSwitch(
+                "Режим разработчика", "Расширения без подписи Mozilla, из файла .zip, .xpi или папки", on,
+                { if (it) onEnable() else extensions.setDeveloperMode(false) }, shape = shape,
+            )
+        }
+        if (on) {
+            add { shape -> PanelItem("Загрузить из файла", shape = shape, subtitle = ".zip или .xpi", icon = HripsIcons.Archive, onClick = files.pickFile) }
+            add { shape -> PanelItem("Загрузить папку", shape = shape, subtitle = "Папка, в которой лежит manifest.json", icon = HripsIcons.Folder, onClick = files.pickFolder) }
+            add { shape ->
+                PanelSwitch(
+                    "Отладка по USB", "Консоль и инспектор через about:debugging в Firefox на компьютере", extensions.usbDebug,
+                    extensions::setUsbDebug, shape = shape,
+                )
+            }
+        }
+    }
+    Group(*rows.toTypedArray())
 }
 
 private fun LazyListScope.storeItems(
@@ -597,36 +730,15 @@ fun ExtensionPromptDialog(prompt: ExtPrompt, onAnswer: (allow: Boolean, privateA
 }
 
 @Composable
-fun ExtensionPopupDialog(popup: ExtPopup, onClose: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            shape = HripsShapes.XL,
-            color = menuBackdrop(cs),
-            contentColor = cs.onSurface,
-            modifier = Modifier.padding(16.dp).widthIn(max = 420.dp).fillMaxWidth().heightIn(max = 620.dp),
-        ) {
-            Column {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    ExtIcon(popup.extension, null, 24.dp)
-                    Text(displayName(popup.extension), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                    IconButton(onClick = onClose) { Icon(HripsIcons.Close, "Закрыть") }
-                }
-                key(popup.session) {
-                    AndroidView(
-                        factory = { ctx -> GeckoView(ctx).apply { setSession(popup.session) } },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 320.dp, max = 540.dp).weight(1f, fill = false)
-                            .padding(8.dp),
-                        onRelease = { it.releaseSession() },
-                    )
-                }
-            }
-        }
-    }
+internal fun ExtensionRemoveDialog(ext: WebExtension, extensions: Extensions) {
+    HripsDialog(
+        icon = HripsIcons.Trash,
+        onDismissRequest = { extensions.removing = null },
+        title = { Text("Удалить «${displayName(ext)}»?") },
+        text = { Text("Расширение и его данные будут удалены с этого устройства.") },
+        confirmButton = { HripsTextButton(onClick = { extensions.uninstall(ext); extensions.removing = null }) { Text("Удалить") } },
+        dismissButton = { HripsTextButton(onClick = { extensions.removing = null }) { Text("Отмена") } },
+    )
 }
 
 @Composable

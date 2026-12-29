@@ -25,7 +25,9 @@ class HripsApp : Application() {
             gecko.webExtensionController.setExtensionProcessDelegate(object : WebExtensionController.ExtensionProcessDelegate {
                 override fun onDisabledProcessSpawning() {
                     AppLog.w("Extensions", "процесс расширений отключён после повторных сбоев")
-                    Notices.show("Расширения отключены после сбоев до перезапуска приложения")
+                    Notices.show("Расширения остановлены после сбоев", "Включить") {
+                        runtime.webExtensionController.enableExtensionProcessSpawning()
+                    }
                 }
             })
             applyTrackingProtection(gecko, store.trackingProtection, store.strictProtection)
@@ -69,7 +71,7 @@ class HripsApp : Application() {
     val permissions: Permissions by lazy { Permissions(this) }
     val prompts: Prompts by lazy { Prompts(this) }
     val adBlock: AdBlock by lazy { AdBlock(runtime) }
-    val extensions: Extensions by lazy { Extensions(runtime) }
+    val extensions: Extensions by lazy { Extensions(runtime, store) }
     val external: ExternalLinks by lazy { ExternalLinks(this) { store.openInApps } }
     val wallpaper: Wallpaper by lazy { Wallpaper(this) }
     val media: MediaHub by lazy { MediaHub(this) }
@@ -89,6 +91,7 @@ class HripsApp : Application() {
         Browser(runtime, store, downloads, permissions, prompts, adBlock, external, media, extensions).also { b ->
             b.backgroundKeeper = PageKeepAlive(this)
             extensions.openTab = { url, active, engineWillLoad -> b.openForExtension(url, active, engineWillLoad) }
+            extensions.tabHost = b
             b.onSiteDataCleared = { webPush.clearSubscriptions() }
             // Сайт из service worker просит открыть окно (clients.openWindow, обычно при нажатии на веб-уведомление).
             // Без этого делегата такое нажатие ничего не открывало.
@@ -139,7 +142,7 @@ class HripsApp : Application() {
             AppExecutors.startThread("hrips-startup-mark") { store.markStartupBegin() }
             MainThread.handler.postDelayed({ store.markStartupStable() }, STARTUP_STABLE_MS)
             if (BuildConfig.DEBUG) enableStrictMode()
-            AppExecutors.startThread("hrips-cleanup") { UploadFiles.cleanup(this) }
+            AppExecutors.startThread("hrips-cleanup") { UploadFiles.cleanup(this); ExtensionFiles.cleanup(this) }
         }
         Notices.init(this)
     }

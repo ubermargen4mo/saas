@@ -84,6 +84,7 @@ internal fun PageOptionsMenu(
     onScreenshot: () -> Unit,
     onQr: () -> Unit,
     onSecurity: () -> Unit,
+    extNav: ExtNavigation,
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -207,6 +208,11 @@ internal fun PageOptionsMenu(
                 Column(Modifier.weight(1f, fill = false).verticalScroll(scroll)) {
                     MenuIsland { MenuGroup(pageGroup + soundGroup) }
                     Spacer(Modifier.height(12.dp))
+                    // На планшете для этого есть пазл на панели.
+                    if (!isWideWindow()) {
+                        ExtensionsIsland(browser.extensions, tab, close, extNav)
+                        Spacer(Modifier.height(12.dp))
+                    }
                     MenuIsland {
                         if (hasSite) {
                             SiteSwitch(HripsIcons.Desktop, "ПК-версия", tab.desktopMode) { next ->

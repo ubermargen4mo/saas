@@ -433,10 +433,10 @@ fun BookmarksScreen(store: Store, onOpen: (String) -> Unit, onBack: () -> Unit) 
 
     ListPage(title = "Закладки", onBack = onBack, actions = {
         IconButton(onClick = { importLauncher.launch(arrayOf("text/html", "*/*")) }) {
-            Icon(HripsIcons.Save, contentDescription = "Импорт закладок")
+            Icon(HripsIcons.Import, contentDescription = "Импорт закладок")
         }
         IconButton(enabled = all.isNotEmpty(), onClick = { exportLauncher.launch("panda-bookmarks.html") }) {
-            Icon(HripsIcons.Share, contentDescription = "Экспорт закладок")
+            Icon(HripsIcons.Export, contentDescription = "Экспорт закладок")
         }
     }) {
         searchItem(all.isNotEmpty(), "Поиск в закладках", query, 12.dp) { query = it }

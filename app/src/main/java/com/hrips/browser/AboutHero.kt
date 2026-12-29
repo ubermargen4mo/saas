@@ -191,7 +191,7 @@ private fun MiniHome(store: Store, wallpaper: WallpaperArt?, width: Dp, wide: Bo
     val tile = grid.tileDp.dp
     val label = if (grid.compact) MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp) else MaterialTheme.typography.bodySmall
     // null в конце: плитка «Добавить».
-    val rows = (store.speedDial.take(grid.cols * 6 - 1) + null).chunked(grid.cols)
+    val rows = (dialItems(store.speedDial.toList(), store.dialFolders).take(grid.cols * 6 - 1) + null).chunked(grid.cols)
     Column(
         modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).padding(top = HripsSpace.XL),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -205,9 +205,9 @@ private fun MiniHome(store: Store, wallpaper: WallpaperArt?, width: Dp, wide: Bo
         )
         rows.forEach { row ->
             Row(Modifier.padding(top = grid.rowGapDp.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                row.forEach { e ->
+                row.forEach { item ->
                     Column(Modifier.width(cell).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (e == null) {
+                        if (item == null) {
                             ShapeBadge(
                                 HripsIcons.Add, tile, badge = Badge.COOKIE9,
                                 container = when {
@@ -217,7 +217,10 @@ private fun MiniHome(store: Store, wallpaper: WallpaperArt?, width: Dp, wide: Bo
                                 },
                                 content = if (wallpaper == null) cs.onSurfaceVariant else ink,
                             )
+                        } else if (item is DialItem.Folder) {
+                            FolderIcon(item.entries, tile, folderFill(wallpaper), network = false)
                         } else {
+                            val e = item.entries.first()
                             val shape = RoundedCornerShape(tile * 0.38f)
                             Box(Modifier.size(tile).clip(shape).background(cs.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                                 Favicon(e.url, tile, fill = true, network = false) {
@@ -227,7 +230,7 @@ private fun MiniHome(store: Store, wallpaper: WallpaperArt?, width: Dp, wide: Bo
                         }
                         Spacer(Modifier.height(if (grid.compact) 6.dp else HripsSpace.S))
                         Text(
-                            e?.title ?: "Добавить",
+                            item?.title ?: "Добавить",
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
@@ -267,7 +270,7 @@ private fun MiniPhoneScreen(app: HripsApp, wallpaper: WallpaperArt?, width: Dp) 
                     color = cs.onSurfaceVariant,
                     maxLines = 1,
                 )
-                Icon(HripsIcons.Image, null, Modifier.size(40.dp).padding(8.dp), tint = cs.onSurfaceVariant)
+                Icon(HripsIcons.ImageSearch, null, Modifier.size(40.dp).padding(8.dp), tint = cs.onSurfaceVariant)
                 Icon(HripsIcons.QrScan, null, Modifier.size(40.dp).padding(8.dp), tint = cs.onSurfaceVariant)
             }
             Box(Modifier.size(button).clip(CircleShape).background(cs.surfaceContainerHigh), contentAlignment = Alignment.Center) {
@@ -282,10 +285,9 @@ private fun MiniTabletScreen(app: HripsApp, wallpaper: WallpaperArt?, width: Dp,
     val cs = MaterialTheme.colorScheme
     val status = 24.dp
     val header = status + 56.dp
-    val drop = startDrop((height - header).value, 184f + 116f).dp
     val fill = if (wallpaper == null) cs.onSurface.copy(alpha = 0.08f) else cs.surfaceContainerHigh.copy(alpha = 0.86f)
     Box(Modifier.fillMaxSize()) {
-        MiniHome(app.store, wallpaper, width, wide = true, modifier = Modifier.padding(top = header + drop))
+        MiniHome(app.store, wallpaper, width, wide = true, modifier = Modifier.padding(top = header))
         Row(
             Modifier.fillMaxWidth().padding(top = status).padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -316,13 +318,13 @@ private fun MiniTabletScreen(app: HripsApp, wallpaper: WallpaperArt?, width: Dp,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Icon(HripsIcons.Image, null, Modifier.size(40.dp).padding(9.dp), tint = cs.onSurfaceVariant)
+                    Icon(HripsIcons.ImageSearch, null, Modifier.size(40.dp).padding(9.dp), tint = cs.onSurfaceVariant)
                     Icon(HripsIcons.QrScan, null, Modifier.size(40.dp).padding(9.dp), tint = cs.onSurfaceVariant)
                 }
             }
             MiniGroup(fill) {
                 MiniIcon(HripsIcons.Add)
-                MiniIcon(HripsIcons.StackedTabs)
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { TabsIcon(1, null, size = 22.dp, tint = MaterialTheme.colorScheme.onSurface) }
             }
             MiniGroup(fill) {
                 MiniIcon(HripsIcons.Puzzle)

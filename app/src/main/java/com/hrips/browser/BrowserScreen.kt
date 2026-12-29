@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -108,6 +109,8 @@ fun BrowserScreen(browser: Browser) {
     }
     val tabsVisible = wide && (store.tabsOverride ?: tabsRule)
     val inlineTabs = wide && store.tabsStyle == TABS_STYLE_INLINE
+    val classicTabs = wide && store.tabsStyle == TABS_STYLE_CLASSIC
+    val stripTabs = wide && store.tabsStyle == TABS_STYLE_STRIP
     var showHistory by remember { mutableStateOf(false) }
     var showBookmarks by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -115,6 +118,16 @@ fun BrowserScreen(browser: Browser) {
     var showPasswords by remember { mutableStateOf(false) }
     var showDownloads by remember { mutableStateOf(false) }
     var showExtManager by remember { mutableStateOf(false) }
+    var showExtMenu by remember { mutableStateOf(false) }
+    var showExtSheet by remember { mutableStateOf(false) }
+    var extFocus by remember { mutableStateOf<String?>(null) }
+    val extFiles = rememberExtFileActions(browser.extensions)
+    val openExtStore = { showExtManager = false; browser.newTab(Extensions.STORE_URL); Unit }
+    val extNav = ExtNavigation(
+        manage = { extFocus = null; showExtManager = true },
+        store = openExtStore,
+        details = { extFocus = it.id; showExtManager = true },
+    )
     var showSearch by remember { mutableStateOf(false) }
     var showTools by remember { mutableStateOf(false) }
     var showPageOptions by remember { mutableStateOf(false) }
@@ -148,6 +161,8 @@ fun BrowserScreen(browser: Browser) {
         showHistory = false
         showBookmarks = false
         showExtManager = false
+        showExtMenu = false
+        showExtSheet = false
         findOpen = false
         oneOff = null
         browser.contextMenu = null
@@ -322,7 +337,7 @@ fun BrowserScreen(browser: Browser) {
     val keepBar = store.glass.enabled && store.glass.keepExpanded
     val compact = tab.chromeHidden && (!keepBar || tab.chromePinned)
     val collapsed = !wide && !tab.home && (compact || findPhone) && !showTools && !showPageOptions && !showReaderSheet
-    val findLiftTarget = if (findPhone) HripsLayout.FindCircle + HripsLayout.FindGap * 2 - HripsLayout.BarGap else 0.dp
+    val findLiftTarget = if (findPhone) HripsLayout.BarHeight + HripsLayout.FindGap * 2 - HripsLayout.BarGap else 0.dp
     val findLift by animateDpAsState(
         findLiftTarget,
         HripsMotion.barCollapse(),
@@ -451,15 +466,20 @@ fun BrowserScreen(browser: Browser) {
     LaunchedEffect(activity, statusColor) {
         activity?.window?.setBackgroundDrawable(statusColor.toArgb().toDrawable())
     }
-    LaunchedEffect(activity, statusColor, siteOnTop, fs, artBright, tab) {
+    val searchCovers = showSearch && !wide
+    LaunchedEffect(activity, statusColor, siteOnTop, fs, artBright, tab, searchCovers, store.glass.enabled) {
         val window = activity?.window ?: return@LaunchedEffect
         // На фоне L≈0.18 контраст чёрного и белого равен, не L=0.5.
         val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.isAppearanceLightNavigationBars = artBright ?: (statusColor.luminance() > 0.179f)
         snapshotFlow {
             val top = (if (siteOnTop) siteColor() else null) ?: statusColor
-            artBright ?: (top.luminance() > 0.179f)
-        }.collect { controller.isAppearanceLightStatusBars = it }
+            // Открытый поиск телефона закрывает весь экран и бывает светлым при тёмной теме.
+            val search = if (searchCovers) siteSearchLight(tab, store.glass.enabled, top = false) else null
+            (search ?: artBright ?: (top.luminance() > 0.179f)) to (search ?: artBright ?: (statusColor.luminance() > 0.179f))
+        }.collect { (top, bottom) ->
+            controller.isAppearanceLightStatusBars = top
+            controller.isAppearanceLightNavigationBars = bottom
+        }
     }
 
     CompositionLocalProvider(LocalOrigins provides origins) {
@@ -490,10 +510,16 @@ fun BrowserScreen(browser: Browser) {
         CompositionLocalProvider(LocalHeaderGlass provides if (pageUnder) glass else null) {
         HeaderFrame(if (glassTop) glass else null, scrolled = pageUnder && if (tab.home) homeScrolled else tab.scrolled) {
         Column(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().then(if (wide) Modifier else Modifier.background(statusColor)).windowInsetsPadding(statusInsets)) {
-            if (wide && !inlineTabs && store.tabsPos == TABS_ABOVE) {
+        val classic = if (classicTabs) rememberClassicHeader(tabsVisible) else null
+        Column(Modifier.fillMaxWidth().then(if (wide) Modifier else Modifier.background(statusColor)).classicTrack(classic).windowInsetsPadding(statusInsets)) {
+            if (classic != null) {
+                AnimatedVisibility(visible = tabsVisible) { TabStrip(browser, classic = classic) }
+            }
+            if (stripTabs && store.tabsPos == TABS_ABOVE) {
                 AnimatedVisibility(visible = tabsVisible) { TabStrip(browser, above = true) }
             }
+            // Под классическими вкладками панель сплошная: у кнопок лёгкая подложка вместо своего стекла.
+            ClassicControls(classic != null) {
             AnimatedVisibility(
                 visible = wide,
                 enter = fadeIn(tween(HripsMotion.ChromeMs)),
@@ -505,7 +531,7 @@ fun BrowserScreen(browser: Browser) {
             val haptic = LocalHapticFeedback.current
             TabletToolbar(
                 fill = inlineTabs,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().classicPaper(classic).padding(horizontal = 12.dp, vertical = 6.dp),
                 leading = { Row(verticalAlignment = Alignment.CenterVertically) {
                 ToolbarGroup {
                     BarButton(modifier = Modifier.size(bs), onClick = { store.overrideTabs(!tabsVisible) }) {
@@ -565,7 +591,7 @@ fun BrowserScreen(browser: Browser) {
                             canNext = tabIndex < ctxTabs - 1 || canAddTab,
                             onPageOptions = openPageMenu,
                             homeExtras = if (tab.isPrivate) null else ({
-                                BarButton(modifier = Modifier.size(bs), onClick = searchByImage) { Icon(HripsIcons.Image, "Поиск по фото", ic) }
+                                BarButton(modifier = Modifier.size(bs), onClick = searchByImage) { Icon(HripsIcons.ImageSearch, "Поиск по фото", ic) }
                                 BarButton(modifier = Modifier.size(bs), onClick = { showQrScan = true }) { Icon(HripsIcons.QrScan, "Сканировать QR-код", ic) }
                             }),
                             onCopy = copyAddress,
@@ -580,28 +606,10 @@ fun BrowserScreen(browser: Browser) {
                 trailing = { Row(verticalAlignment = Alignment.CenterVertically) {
                 ToolbarGroup {
                     if (roomy && !tab.home) BarButton(modifier = Modifier.size(bs), onClick = shareAddress) { Icon(HripsIcons.Share, "Поделиться", ic) }
-                    var addMenu by remember { mutableStateOf(false) }
-                    Box {
-                        BarButton(
-                            modifier = Modifier.size(bs),
-                            onClick = { browser.newTab(incognito = browser.current.isPrivate) },
-                            onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                addMenu = true
-                            },
-                            longClickLabel = "Недавно закрытые",
-                        ) { Icon(HripsIcons.Add, "Новая вкладка", Modifier.size(24.dp)) }
-                        NewTabMenu(
-                            visible = addMenu,
-                            onDismiss = { addMenu = false },
-                            browser = browser,
-                            fromBottom = false,
-                            showClosed = !tab.isPrivate,
-                            onNew = { browser.newTab(incognito = it) },
-                        )
-                    }
+                    // У классических вкладок «+» стоит за последней вкладкой.
+                    if (!(classicTabs && tabsVisible)) NewTabButton(browser, Modifier.size(bs))
                     if (!inlineTabs) BarButton(modifier = Modifier.size(bs).originAnchor("tabs"), onClick = requestTabs) {
-                        Icon(HripsIcons.StackedTabs, "Вкладки: ${browser.tabs.size}", Modifier.size(24.dp))
+                        TabsIcon(browser.tabs.size, "Вкладки: ${browser.tabs.size}")
                     }
                 }
                 Spacer(Modifier.width(8.dp))
@@ -610,14 +618,16 @@ fun BrowserScreen(browser: Browser) {
                     Box {
                         BarButton(
                             modifier = Modifier.size(bs),
-                            onClick = { showExtManager = true },
+                            onClick = { showExtMenu = true },
                             onLongClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 pinMenu = true
                             },
                         ) { Icon(HripsIcons.Puzzle, "Расширения", ic) }
                         ToolbarPinMenu(pinMenu, { pinMenu = false }, store.toolbarPins) { store.toggleToolbarPin(it.id) }
+                        ExtensionsDropdown(showExtMenu, { showExtMenu = false }, browser.extensions, tab, extFiles, extNav)
                     }
+                    PinnedExtensions(browser.extensions, tab, bs, if (roomy) 4 else 2, extNav)
                     ToolbarPin.entries.filter { it.id in store.toolbarPins }.forEach { pin ->
                         BarButton(
                             modifier = Modifier.size(bs),
@@ -632,13 +642,14 @@ fun BrowserScreen(browser: Browser) {
                             },
                         ) { Icon(pin.icon(), pin.title, ic) }
                     }
-                    AnimatedDownloadsSlot(browser.downloads, onClick = { showDownloads = true }, size = bs, icon = HripsIcons.ArrowDown)
+                    AnimatedDownloadsSlot(browser.downloads, onClick = { showDownloads = true }, size = bs)
                     BarButton(modifier = Modifier.size(bs), onClick = { showTools = true }) { Icon(HripsIcons.More, "Инструменты", Modifier.size(24.dp)) }
                 }
                 } },
             )
             }
-            if (wide && !inlineTabs && store.tabsPos == TABS_BELOW) {
+            }
+            if (stripTabs && store.tabsPos == TABS_BELOW) {
                 AnimatedVisibility(visible = tabsVisible) { TabStrip(browser) }
             }
         }
@@ -650,7 +661,7 @@ fun BrowserScreen(browser: Browser) {
         }
 
         if (wide) {
-            TabletFindOverlay(tab, visible = findOpen && !tab.home, gap = { if (glassTop) headerPx else 0 }, onClose = { findOpen = false })
+            TabletFindOverlay(tab, visible = findOpen && !tab.home, siteColor, glass = if (pageUnder) glass else null, gap = { if (glassTop) headerPx else 0 }, onClose = { findOpen = false })
         }
 
         }
@@ -658,7 +669,7 @@ fun BrowserScreen(browser: Browser) {
         Row(Modifier.weight(1f).fillMaxWidth()) {
         if (wide) {
             AnimatedVisibility(
-                visible = tabsVisible && !inlineTabs && store.tabsPos == TABS_LEFT,
+                visible = tabsVisible && stripTabs && store.tabsPos == TABS_LEFT,
                 enter = fadeIn() + expandHorizontally(),
                 exit = fadeOut() + shrinkHorizontally(),
             ) { CompositionLocalProvider(LocalHeaderFill provides headerFill) { VerticalTabs(browser, Modifier.topGap { if (glassTop) headerPx else 0 }) } }
@@ -746,7 +757,7 @@ fun BrowserScreen(browser: Browser) {
         enter = fadeIn(tween(HripsMotion.ChromeMs)) + slideInVertically(tween(HripsMotion.ChromeMs)) { it },
         exit = fadeOut(tween(120)) + slideOutVertically(tween(160)) { it },
     ) {
-        key(tab.id) { FindBottomBar(tab, onClose = { findOpen = false }) }
+        SiteBarTheme(tab, glass = glass != null) { key(tab.id) { FindBottomBar(tab, onClose = { findOpen = false }, glass = glass) } }
     }
 
     if (!fs && !wide) SiteBarTheme(tab, glass = glass != null) {
@@ -794,13 +805,20 @@ fun BrowserScreen(browser: Browser) {
     LaunchedEffect(tab.id) { showExtManager = false }
     LaunchedEffect(browser.extensions.popup) { if (browser.extensions.popup != null) showExtManager = false }
     RevealHost(visible = showExtManager, group = null, onDismiss = { showExtManager = false }) {
-        ExtensionsScreen(browser.extensions, tab.isPrivate, startOnStore = false, onBack = { showExtManager = false })
+        ExtensionsScreen(
+            browser.extensions, tab.isPrivate, startOnStore = false, onBack = { showExtManager = false },
+            files = extFiles, onOpenStore = openExtStore, focus = extFocus,
+        )
     }
+    if (showExtSheet) {
+        ExtensionsSheet(onDismiss = { showExtSheet = false }, browser.extensions, tab, extNav)
+    }
+    browser.extensions.removing?.let { ExtensionRemoveDialog(it, browser.extensions) }
     browser.extensions.prompt?.let { p ->
         ExtensionPromptDialog(p) { allow, priv -> browser.extensions.answerPrompt(allow, priv) }
     }
     browser.extensions.popup?.let { p ->
-        ExtensionPopupDialog(p, onClose = { browser.extensions.closePopup() })
+        ExtensionPopupWindow(p, wide, onClose = { browser.extensions.closePopup() })
     }
     browser.extensions.error?.let { msg ->
         ExtensionErrorDialog(msg) { browser.extensions.error = null }
@@ -865,14 +883,15 @@ fun BrowserScreen(browser: Browser) {
         )
     }
     // Планшет: карточка на месте адреса, страница остаётся видна. Телефон: поиск на весь экран.
-    if (wide) {
+    // Открытый поиск светлый или тёмный вместе со строкой адреса, из которой раскрылся.
+    AddressSearchTheme(tab, glass = store.glass.enabled, top = wide, seed = store.themeSeed) { if (wide) {
         SearchDropdown(visible = showSearch, onDismiss = { showSearch = false }, content = searchContent)
     } else {
         RevealHost(
             visible = showSearch, group = "search", startColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             onDismiss = { showSearch = false }, content = searchContent,
         )
-    }
+    } }
     DownloadPrompt(browser.downloads)
     DownloadFlightOverlay(browser.downloads.fx)
 
@@ -899,7 +918,7 @@ fun BrowserScreen(browser: Browser) {
             onScanQr = { showQrScan = true },
             onFullscreen = { immersive = true },
             onTabs = { requestTabs() },
-            onExtensions = { showExtManager = true },
+            onExtensions = { if (wide) extNav.manage() else showExtSheet = true },
         )
     }
 
@@ -912,6 +931,7 @@ fun BrowserScreen(browser: Browser) {
             onScreenshot = { PageActions.screenshot(activity, viewRef[0], tab, browser.downloads) },
             onQr = { showPageQr = true },
             onSecurity = { showPageSecurity = true },
+            extNav = ExtNavigation(manage = { showExtSheet = true }, store = extNav.store, details = extNav.details),
         )
     }
     if (showReaderSheet && tab.readerActive) {
@@ -1052,16 +1072,25 @@ private fun Browser.thumbCandidates(radius: Int): List<Pair<Int, Tab>> {
 }
 
 @Composable
-private fun TabletFindOverlay(tab: Tab, visible: Boolean, gap: () -> Int, onClose: () -> Unit) {
-    Box(Modifier.fillMaxWidth().height(0.dp).zIndex(1f)) {
+private fun TabletFindOverlay(tab: Tab, visible: Boolean, siteColor: () -> Color?, glass: BarGlass?, gap: () -> Int, onClose: () -> Unit) {
+    // zIndex снаружи темы: иначе строка окажется под страницей.
+    Box(Modifier.fillMaxWidth().height(0.dp).zIndex(1f)) { SiteHeaderTheme(siteColor, glass = glass != null, paint = false) {
         Box(Modifier.fillMaxWidth().wrapContentHeight(align = Alignment.Top, unbounded = true).topGap(gap)) {
             AnimatedVisibility(
                 visible = visible,
                 enter = fadeIn(tween(HripsMotion.ChromeMs)) + slideInVertically(tween(HripsMotion.ChromeMs)) { -it },
                 exit = fadeOut(tween(120)) + slideOutVertically(tween(160)) { -it },
             ) {
-                key(tab.id) { FindBottomBar(tab, onClose = onClose, modifier = Modifier.padding(top = HripsLayout.BarGap)) }
+                key(tab.id) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                        FindBottomBar(
+                            tab, onClose = onClose, glass = glass,
+                            height = HeaderBar * LocalDensity.current.fontScale.coerceIn(1f, 1.6f),
+                            modifier = Modifier.padding(top = HripsLayout.BarGap).widthIn(max = HripsLayout.FindMaxWidth),
+                        )
+                    }
+                }
             }
         }
-    }
+    } }
 }

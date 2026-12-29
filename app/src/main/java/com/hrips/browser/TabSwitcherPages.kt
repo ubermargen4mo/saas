@@ -99,8 +99,8 @@ internal fun TabGridPage(
     val cardAspect = if (phone) aspect.coerceIn(0.62f, 0.9f) else aspect.coerceIn(0.8f, 1.35f)
     val single = list.size == 1
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val headerH = 44.dp
-        val availH = maxHeight - topReserve - 8.dp - headerH - barReserve - 16.dp
+        val captionH = captionHeight()
+        val availH = maxHeight - topReserve - 8.dp - captionH - barReserve - 16.dp
         val singleW = minOf(maxWidth * 0.7f, availH * cardAspect, 560.dp).coerceAtLeast(120.dp)
         val sidePad = if (single) ((maxWidth - singleW) / 2).coerceAtLeast(16.dp) else 16.dp
     LazyVerticalGrid(
@@ -136,8 +136,8 @@ internal fun TabGridPage(
                     env = env,
                     onOpen = { onOpen(i) },
                     onClose = { onClose(t) },
-                    headerH = headerH,
-                    modifier = Modifier.fillMaxWidth().cardHeight(cardAspect, headerH),
+                    captionH = captionH,
+                    modifier = Modifier.fillMaxWidth().cardHeight(cardAspect, captionH),
                     onMoved = { reorderInGrid(state, env, t.id) },
                 )
             }
@@ -146,10 +146,10 @@ internal fun TabGridPage(
     }
 }
 
-/** Высота карточки: превью в пропорциях [aspect] и строка названия над ним. */
-private fun Modifier.cardHeight(aspect: Float, header: Dp): Modifier = layout { measurable, constraints ->
+/** Высота карточки: превью в пропорциях [aspect] и строка названия под ним. */
+private fun Modifier.cardHeight(aspect: Float, caption: Dp): Modifier = layout { measurable, constraints ->
     val w = constraints.maxWidth
-    val p = measurable.measure(Constraints.fixed(w, (w / aspect).roundToInt() + header.roundToPx()))
+    val p = measurable.measure(Constraints.fixed(w, (w / aspect).roundToInt() + caption.roundToPx()))
     layout(p.width, p.height) { p.place(0, 0) }
 }
 
@@ -234,9 +234,9 @@ internal fun TabCardsPage(
     val stride = remember { mutableFloatStateOf(1f) }
     Column(Modifier.fillMaxSize().padding(top = topReserve, bottom = barReserve)) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val headerH = 48.dp
+            val captionH = captionHeight()
             val spacing = 14.dp
-            val maxCh = (maxHeight - headerH - 8.dp).coerceAtLeast(120.dp)
+            val maxCh = (maxHeight - captionH - 8.dp).coerceAtLeast(120.dp)
             val cw = minOf(maxCh * aspect, maxWidth * 0.78f)
             val ch = cw / aspect
             val side = (maxWidth - cw) / 2
@@ -253,7 +253,7 @@ internal fun TabCardsPage(
                     SwipeUpToClose(
                         onClose = { onClose(t) },
                         modifier = Modifier
-                            .size(cw, ch + headerH)
+                            .size(cw, ch + captionH)
                             .animateItem(fadeInSpec = TabFadeIn, placementSpec = TabPlacementSpec, fadeOutSpec = null)
                             .graphicsLayer {
                                 val st = stride.floatValue
@@ -269,7 +269,7 @@ internal fun TabCardsPage(
                             env = env,
                             onOpen = { onOpen(i) },
                             onClose = { onClose(t) },
-                            headerH = headerH,
+                            captionH = captionH,
                             modifier = Modifier.fillMaxSize(),
                             big = true,
                         )

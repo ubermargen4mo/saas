@@ -47,6 +47,15 @@ class IconsTest {
         assertTrue(v === HripsIcons.ChevronBack.variant(2.2f))
     }
 
+    /** Число вкладок не касается рамки: внутри квадрата между линиями 14,2 из 24. */
+    @Test fun tabsNumberFitsTheSquare() {
+        assertEquals(listOf("0", "7", "42", "99", "99+"), listOf(0, 7, 42, 99, 100).map(::tabsLabel))
+        listOf("8", "88", "99+").forEach { label ->
+            val width = label.length * 0.6f * tabsLabelScale(label) * 24f
+            assertTrue("$label: $width", width <= 12.6f)
+        }
+    }
+
     private fun ends(nodes: List<PathNode>): List<Pair<Float, Float>> {
         var x = 0f; var y = 0f; var sx = 0f; var sy = 0f
         val out = ArrayList<Pair<Float, Float>>()

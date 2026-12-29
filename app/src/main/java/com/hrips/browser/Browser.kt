@@ -99,7 +99,7 @@ class Browser(
     val external: ExternalLinks,
     private val media: MediaHub,
     val extensions: Extensions,
-) {
+) : ExtTabHost {
     private val tabManager = TabManager()
     private val engine = BrowserEngine(runtime)
     private val mainHandler = MainThread.handler
@@ -440,7 +440,7 @@ class Browser(
         onNewWindow = { opener, u -> openPopup(opener, u) },
         onPageClose = { closeFromPage(it) },
         onMenu = { if (it.tabId == tabManager.current?.id) contextMenu = it },
-        onExternal = { u, g, from -> external.handle(u, g, from) },
+        onExternal = { u, g, from -> extensions.handleLink(u, g, from) || external.handle(u, g, from) },
         media = media,
         savedState = savedState,
         savedTitle = savedTitle,
@@ -452,7 +452,9 @@ class Browser(
         onSessionGone = { s ->
             prompts.forget(s)
             permissions.forget(s)
+            extensions.forget(s)
         },
+        onSessionCreated = extensions::register,
     )
 
     private fun handleDownload(tab: Tab, response: WebResponse) {
@@ -490,6 +492,23 @@ class Browser(
         scheduleStateSave()
         syncIfVisible()
         return tab.session
+    }
+
+    // tabs.remove и tabs.update из расширений.
+    override fun close(session: GeckoSession): Boolean {
+        val i = tabs.indexOfFirst { it.session === session }
+        if (i < 0) return false
+        // Движок ждёт ответа о закрытии: вкладку убираем после него.
+        mainHandler.post { tabs.indexOfFirst { it.session === session }.takeIf { it >= 0 }?.let { closeTab(it) } }
+        return true
+    }
+
+    override fun select(session: GeckoSession) {
+        tabs.indexOfFirst { it.session === session }.takeIf { it >= 0 }?.let { currentIndex = it }
+    }
+
+    override fun setMuted(session: GeckoSession, muted: Boolean) {
+        tabs.firstOrNull { it.session === session }?.let { if (it.muted != muted) it.toggleMuted() }
     }
 
     fun setSiteDesktop(host: String, on: Boolean) {

@@ -15,19 +15,24 @@ object HripsLayout {
     val PhoneBarInset = 4.dp
     val PhoneBarGap = 8.dp
 
-    val BarHeight = 42.dp
-    val BarSideMargin = 26.dp
-    val BarTextSp = 14
+    /** Одна высота у строки адреса телефона: в покое, в открытом поиске и в поиске по странице. На планшете [HeaderBar]. */
+    val BarHeight = 48.dp
+    val BarSideMargin = 16.dp
+    /** Тот же кегль, что в открытом поиске: текст не меняет размер при нажатии на строку. */
+    val BarTextSp = 16
     val BarCompactHeight = 25.dp
     val BarCompactPadding = 15.dp
     val BarCompactTextSp = 10
     val BarGap = 8.dp
     val BarMargin = 12.dp
 
-    val FindPill = 38.dp
-    val FindCircle = FindPill
     val FindGap = 12.dp
-    val FindTextSp = 14
+    val FindMaxWidth = 560.dp
+
+    /** Кнопки внутри строки высотой [bar] (выбор поисковика, «Найти»): поле вокруг них одинаковое со всех сторон. */
+    fun chip(bar: Dp): Dp = (bar - if (bar < 40.dp) 8.dp else 12.dp).coerceAtMost(44.dp)
+
+    fun chipInset(bar: Dp): Dp = (bar - chip(bar)) / 2
 
     val PageMaxWidth = 720.dp
     val PageGutter = 16.dp

@@ -24,6 +24,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -103,10 +105,22 @@ fun StartPage(store: Store, wallpaper: WallpaperArt?, onOpen: (String) -> Unit, 
     var toDelete by remember { mutableStateOf<Entry?>(null) }
     var toEdit by remember { mutableStateOf<Entry?>(null) }
     var menuKey by remember { mutableStateOf<String?>(null) }
+    var openFolder by remember { mutableStateOf<String?>(null) }
+    var folderTile by remember { mutableStateOf(52.dp) }
+    var toRename by remember { mutableStateOf<DialItem.Folder?>(null) }
+    var toDeleteFolder by remember { mutableStateOf<DialItem.Folder?>(null) }
+    var toMerge by remember { mutableStateOf<DialItem.Site?>(null) }
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
     val drag = remember { DialDrag() }
+
+    fun placeBeside(aim: DialAim, key: String) {
+        val before = store.speedDial.toList()
+        store.moveDial(key, aim.key, aim.after)
+        if (store.speedDial.toList() != before) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+    }
+
     val onScrolledNow by rememberUpdatedState(onScrolled)
     LaunchedEffect(gridState) {
         snapshotFlow { gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 4 }.collect { onScrolledNow(it) }
@@ -132,20 +146,19 @@ fun StartPage(store: Store, wallpaper: WallpaperArt?, onOpen: (String) -> Unit, 
         val tile = grid.tileDp.dp
         val tileR = tile * 0.38f
         val cellLabel = if (grid.compact) labelStyle.copy(fontSize = 11.sp, lineHeight = 14.sp) else labelStyle
-        val total = store.speedDial.size + 1
+        SideEffect { folderTile = tile }
+        val dial = dialItems(store.speedDial.toList(), store.dialFolders)
+        val total = dial.size + 1
         val lastRow = total % cols
         val splitAt = if (lastRow == 0) -1 else total - lastRow
         val padSpan = if (lastRow == 0) 0 else cols - lastRow
-        // Планшет: блок стоит чуть выше середины свободного места, а не прижат к шапке.
         val density = LocalDensity.current
-        val rows = (total + cols - 1) / cols
-        val block = START_LOGO_BLOCK + (tile + 44.dp) * rows
-        val room = maxHeight
+        // Жест захватывает эти значения при первом показе, поэтому берёт их через состояние.
+        val tilePx by rememberUpdatedState(with(density) { tile.toPx() })
         val headerNow by rememberUpdatedState(headerPx)
-        val padding = remember(density, room, block, wide, islandSpace) {
+        val padding = remember(density, islandSpace) {
             HeaderPadding(PaddingValues(start = HripsSpace.L, top = HripsSpace.XL, end = HripsSpace.L, bottom = HripsSpace.XL + islandSpace)) {
-                val header = with(density) { headerNow().toDp() }
-                header + if (wide) startDrop(room.value - header.value, block.value).dp else 0.dp
+                with(density) { headerNow().toDp() }
             }
         }
         LazyVerticalGrid(
@@ -178,7 +191,7 @@ fun StartPage(store: Store, wallpaper: WallpaperArt?, onOpen: (String) -> Unit, 
                     ) {
                         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                             if (engine != null && onPickEngine != null) {
-                                Box(Modifier.padding(start = 6.dp)) { EnginePicker(engine, glass = store.glass.enabled, onPick = onPickEngine) }
+                                Box(Modifier.padding(start = HripsLayout.chipInset(searchHeight))) { EnginePicker(engine, glass = store.glass.enabled, bar = searchHeight, onPick = onPickEngine) }
                             } else {
                                 Box(Modifier.width(56.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
                                     Icon(HripsIcons.Search, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -196,7 +209,7 @@ fun StartPage(store: Store, wallpaper: WallpaperArt?, onOpen: (String) -> Unit, 
                                 Modifier.width(40.dp).fillMaxHeight().clip(CircleShape).clickable(role = Role.Button, onClick = onSearchImage),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(HripsIcons.Image, "Поиск по фото", Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(HripsIcons.ImageSearch, "Поиск по фото", Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Box(
                                 Modifier.width(40.dp).fillMaxHeight().clip(CircleShape).clickable(onClick = onScanQr),
@@ -210,52 +223,88 @@ fun StartPage(store: Store, wallpaper: WallpaperArt?, onOpen: (String) -> Unit, 
                 }
             }
 
-            val dial = store.speedDial.toList()
-            val dialTile: @Composable LazyGridItemScope.(Entry) -> Unit = { e ->
-                val k = tileKey(e)
+            val dialTile: @Composable LazyGridItemScope.(DialItem) -> Unit = { item ->
+                val k = item.key
+                val site = item as? DialItem.Site
+                val folder = item as? DialItem.Folder
+                // Обработчик жеста живёт дольше одной композиции и должен видеть свежий ярлык.
+                val itemNow by rememberUpdatedState(item)
                 val lifted = drag.key == k
                 val settling = drag.settling == k
+                // Над этим местом держат другой ярлык: отпустят, и они окажутся в одной папке.
+                val receiving = drag.into == k
                 val scale by animateFloatAsState(
-                    if (lifted) 1.14f else 1f,
+                    if (lifted) (if (drag.into != null) 0.86f else 1.14f) else 1f,
                     spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
                     label = "dialLift",
+                )
+                val receive by animateFloatAsState(
+                    if (receiving) 1f else 0f,
+                    spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+                    label = "dialReceive",
                 )
                 val elevation by animateDpAsState(if (lifted) 16.dp else 0.dp, label = "dialElevation")
                 val tileSource = remember(k) { MutableInteractionSource() }
                 val tileCtx = androidx.compose.ui.platform.LocalContext.current
-                LaunchedEffect(tileSource, e.url) {
+                LaunchedEffect(tileSource, site?.entry?.url) {
+                    val url = site?.entry?.url ?: return@LaunchedEffect
                     tileSource.interactions.collect { i ->
                         if (i is androidx.compose.foundation.interaction.PressInteraction.Press) {
-                            val host = runCatching { e.url.toUri().host }.getOrNull()
+                            val host = runCatching { url.toUri().host }.getOrNull()
                             (tileCtx.applicationContext as? HripsApp)?.browserIfReady?.connectHost(host)
                         }
                     }
                 }
                 val press = rememberPress(tileSource)
 
-                fun reorder() {
+                /** Середина значка под пальцем означает «в папку», края ячейки «поставить рядом». */
+                fun hover() {
                     val infos = gridState.layoutInfo.visibleItemsInfo
                     val me = infos.firstOrNull { it.key == k } ?: return
-                    val cx = drag.startOffset.x + drag.delta.x + me.size.width / 2f
-                    val cy = drag.startOffset.y + drag.delta.y + me.size.height / 2f
-                    val keys = store.speedDial.map { tileKey(it) }
+                    val iconY = with(density) { 4.dp.toPx() } + tilePx / 2f
+                    val x = drag.startOffset.x + drag.delta.x + me.size.width / 2f
+                    val y = drag.startOffset.y + drag.delta.y + iconY
+                    val keys = dialItems(store.speedDial.toList(), store.dialFolders).mapTo(HashSet<Any>()) { it.key }
                     val target = infos.firstOrNull {
                         it.key != k && it.key in keys &&
-                            cx >= it.offset.x && cx < it.offset.x + it.size.width &&
-                            cy >= it.offset.y && cy < it.offset.y + it.size.height
-                    } ?: return
-                    val from = keys.indexOf(k)
-                    val to = keys.indexOf(target.key)
-                    if (from >= 0 && to >= 0 && from != to) {
+                            x >= it.offset.x && x < it.offset.x + it.size.width &&
+                            y >= it.offset.y && y < it.offset.y + it.size.height
+                    }
+                    if (target == null) { drag.aim(null); return }
+                    val dx = x - (target.offset.x + target.size.width / 2f)
+                    val dy = y - (target.offset.y + iconY)
+                    val merge = itemNow is DialItem.Site && Offset(dx, dy).getDistance() < tilePx * DIAL_MERGE_ZONE
+                    val aim = DialAim(target.key as String, merge, after = dx > 0)
+                    if (aim == drag.aim) return
+                    drag.aim(aim)
+                    if (merge) {
                         haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        store.moveDial(from, to)
+                    } else {
+                        // Пауза, чтобы ярлык, к которому ведут палец, не отъезжал раньше, чем до него доведут.
+                        drag.pending = scope.launch {
+                            delay(DIAL_REORDER_DELAY_MS)
+                            if (drag.key == k) placeBeside(aim, k)
+                        }
                     }
                 }
 
-                fun finish() {
+                fun finish(cancelled: Boolean) {
                     if (drag.key != k) return
-                    val from = drag.translation(gridState, k)
+                    val aim = drag.aim
                     val wasMoved = drag.moved
+                    drag.aim(null)
+                    val me = itemNow
+                    if (!cancelled && aim != null && aim.merge && me is DialItem.Site) {
+                        val target = dialItems(store.speedDial.toList(), store.dialFolders).firstOrNull { it.key == aim.key }
+                        if (target != null) {
+                            drag.key = null
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            store.mergeDial(me, target)
+                            return
+                        }
+                    }
+                    if (!cancelled && aim != null && !aim.merge) placeBeside(aim, k)
+                    val from = drag.translation(gridState, k)
                     drag.key = null
                     drag.settling = k
                     store.saveDial()
@@ -287,7 +336,7 @@ fun StartPage(store: Store, wallpaper: WallpaperArt?, onOpen: (String) -> Unit, 
                     Column(
                         Modifier
                             .secondaryClick { menuKey = k }
-                            .combinedClickable(interactionSource = tileSource, indication = null, onClick = { onOpen(e.url) }, onLongClick = {})
+                            .combinedClickable(interactionSource = tileSource, indication = null, onClick = { if (site != null) onOpen(site.entry.url) else openFolder = folder?.id }, onLongClick = {})
                             .pointerInput(k) {
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = {
@@ -302,31 +351,57 @@ fun StartPage(store: Store, wallpaper: WallpaperArt?, onOpen: (String) -> Unit, 
                                         change.consume()
                                         drag.delta += amount
                                         if (drag.delta.getDistance() > viewConfiguration.touchSlop) drag.moved = true
-                                        reorder()
+                                        if (drag.moved) hover()
                                     },
-                                    onDragEnd = { finish() },
-                                    onDragCancel = { finish() },
+                                    onDragEnd = { finish(cancelled = false) },
+                                    onDragCancel = { finish(cancelled = true) },
                                 )
                             }
                             .padding(4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        val (bg, fg) = tileColors(e.title)
-                        Surface(
-                            shape = RoundedCornerShape(tileR),
-                            color = bg,
-                            shadowElevation = elevation,
-                            modifier = Modifier.size(tile),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Favicon(e.url, tile, fill = true) {
-                                    SiteTile(e.url, e.title.ifBlank { siteKey(e.url) ?: e.url }, tile, shape = RoundedCornerShape(tileR))
+                        // Подложка проявляется под значком: ярлык на глазах становится папкой.
+                        Box(contentAlignment = Alignment.Center) {
+                            val plate = folderFill(wallpaper)
+                            Box(
+                                Modifier.size(tile).graphicsLayer {
+                                    val s = 1f + 0.2f * receive
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = if (folder != null) 0f else receive.coerceIn(0f, 1f)
+                                }.background(plate, RoundedCornerShape(tileR)),
+                            )
+                            Box(
+                                Modifier.graphicsLayer {
+                                    val s = 1f + (if (folder != null) 0.16f else -0.2f) * receive
+                                    scaleX = s
+                                    scaleY = s
+                                },
+                            ) {
+                                if (folder != null) {
+                                    Box(Modifier.folderSemantics(folder)) { FolderIcon(folder.entries, tile, plate) }
+                                } else if (site != null) {
+                                    val e = site.entry
+                                    Surface(
+                                        shape = RoundedCornerShape(tileR),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        shadowElevation = elevation,
+                                        modifier = Modifier.size(tile),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Favicon(e.url, tile, fill = true) {
+                                                SiteTile(e.url, e.title.ifBlank { siteKey(e.url) ?: e.url }, tile, shape = RoundedCornerShape(tileR))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                         Spacer(Modifier.height(if (grid.compact) 6.dp else HripsSpace.S))
                         Text(
-                            e.title,
+                            item.title,
+                            // Подпись ярлыка, который кладут в папку, легла бы поверх чужой.
+                            Modifier.graphicsLayer { alpha = if (lifted && drag.into != null) 0f else 1f },
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
@@ -335,25 +410,24 @@ fun StartPage(store: Store, wallpaper: WallpaperArt?, onOpen: (String) -> Unit, 
                         )
                     }
                     HripsDropdown(expanded = menuKey == k, onDismissRequest = { if (menuKey == k) menuKey = null }) {
-                        DropdownMenuItem(
-                            text = { Text("Изменить") },
-                            leadingIcon = { Icon(HripsIcons.Pencil, null, Modifier.size(20.dp)) },
-                            onClick = { menuKey = null; toEdit = e },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Удалить") },
-                            leadingIcon = { Icon(HripsIcons.Trash, null, Modifier.size(20.dp)) },
-                            onClick = { menuKey = null; toDelete = e },
-                        )
+                        if (site != null) {
+                            DialMenuItem(HripsIcons.Pencil, "Изменить") { menuKey = null; toEdit = site.entry }
+                            if (dial.size > 1) DialMenuItem(HripsIcons.FolderAdd, "Объединить в папку") { menuKey = null; toMerge = site }
+                            DialMenuItem(HripsIcons.Trash, "Удалить") { menuKey = null; toDelete = site.entry }
+                        } else if (folder != null) {
+                            DialMenuItem(HripsIcons.Pencil, "Переименовать") { menuKey = null; toRename = folder }
+                            DialMenuItem(HripsIcons.Export, "Разобрать папку") { menuKey = null; store.ungroupDial(folder.id) }
+                            DialMenuItem(HripsIcons.Trash, "Удалить") { menuKey = null; toDeleteFolder = folder }
+                        }
                     }
                 }
             }
 
             val head = if (splitAt < 0) dial else dial.take(splitAt)
             val tail = if (splitAt < 0) emptyList() else dial.drop(splitAt)
-            items(head, key = { tileKey(it) }, span = { GridItemSpan(2) }, contentType = { "dial" }) { e -> dialTile(e) }
+            items(head, key = { it.key }, span = { GridItemSpan(2) }, contentType = { if (it is DialItem.Folder) "folder" else "dial" }) { dialTile(it) }
             if (padSpan > 0) item(key = "pad", span = { GridItemSpan(padSpan) }) { Spacer(Modifier.fillMaxWidth()) }
-            items(tail, key = { tileKey(it) }, span = { GridItemSpan(2) }, contentType = { "dial" }) { e -> dialTile(e) }
+            items(tail, key = { it.key }, span = { GridItemSpan(2) }, contentType = { if (it is DialItem.Folder) "folder" else "dial" }) { dialTile(it) }
 
             item(key = "add", span = { GridItemSpan(2) }) {
                 val addSource = remember { MutableInteractionSource() }
@@ -393,6 +467,45 @@ fun StartPage(store: Store, wallpaper: WallpaperArt?, onOpen: (String) -> Unit, 
             }
         }
     }
+    }
+
+    val folders = dialItems(store.speedDial.toList(), store.dialFolders)
+    openFolder?.let { id ->
+        // Остался один ярлык: папки больше нет, окно закрывается само.
+        val folder = folders.firstOrNull { it is DialItem.Folder && it.id == id } as? DialItem.Folder
+        if (folder == null) SideEffect { openFolder = null }
+        else DialFolderPanel(
+            folder = folder,
+            tile = folderTile,
+            onOpen = { openFolder = null; onOpen(it) },
+            onRename = { toRename = folder },
+            onTakeOut = { store.takeFromFolder(it) },
+            onEdit = { toEdit = it },
+            onDelete = { toDelete = it },
+            onDismiss = { openFolder = null },
+        )
+    }
+
+    toMerge?.let { site ->
+        DialMergeDialog(folders.filter { it.key != site.key }, onDismiss = { toMerge = null }) { target ->
+            store.mergeDial(site, target)
+            toMerge = null
+        }
+    }
+
+    toRename?.let { f ->
+        DialFolderNameDialog(f.title, onDismiss = { toRename = null }) { store.renameDialFolder(f.id, it); toRename = null }
+    }
+
+    toDeleteFolder?.let { f ->
+        HripsDialog(
+            icon = HripsIcons.Trash,
+            onDismissRequest = { toDeleteFolder = null },
+            title = { Text("Удалить папку?") },
+            text = { Text("«${f.title}» и все ярлыки в ней (${f.entries.size}). Чтобы сохранить ярлыки, выберите «Разобрать папку».") },
+            confirmButton = { HripsTextButton(onClick = { store.removeDialFolder(f.id); toDeleteFolder = null }) { Text("Удалить") } },
+            dismissButton = { HripsTextButton(onClick = { toDeleteFolder = null }) { Text("Отмена") } },
+        )
     }
 
     if (showAdd) {
@@ -437,22 +550,12 @@ fun StartPage(store: Store, wallpaper: WallpaperArt?, onOpen: (String) -> Unit, 
     }
 }
 
-/** Логотип с отступами и верхнее поле сетки. */
-private val START_LOGO_BLOCK = 184.dp
+/** Доля стороны значка: ближе к середине чужого значка перетаскивание создаёт папку. */
+private const val DIAL_MERGE_ZONE = 0.32f
+private const val DIAL_REORDER_DELAY_MS = 200L
 
-/** На сколько dp опустить логотип с ярлыками [block], если свободно [room]. */
-internal fun startDrop(room: Float, block: Float): Float = ((room - block) * 0.36f).coerceIn(0f, 180f)
-
-@Composable
-private fun tileColors(key: String): Pair<Color, Color> {
-    val c = MaterialTheme.colorScheme
-    val options = listOf(
-        c.surfaceContainerHigh to c.onSurface,
-    )
-    return options[Math.floorMod(key.hashCode(), options.size)]
-}
-
-private fun tileKey(e: Entry) = "${e.time}|${e.url}|${e.title}"
+/** Куда попадёт ярлык, если отпустить: в папку с [key] или рядом с ним. */
+private data class DialAim(val key: String, val merge: Boolean, val after: Boolean)
 
 private class DialDrag {
     var key by mutableStateOf<String?>(null)
@@ -460,6 +563,12 @@ private class DialDrag {
     var startOffset by mutableStateOf(IntOffset.Zero)
     var delta by mutableStateOf(Offset.Zero)
     var moved = false
+    var aim: DialAim? = null
+        private set
+    var pending: Job? = null
+    /** Ключ места, которое сейчас примет ярлык в папку. */
+    var into by mutableStateOf<String?>(null)
+        private set
     val settle = Animatable(Offset.Zero, Offset.VectorConverter)
 
     fun begin(k: String, offset: IntOffset) {
@@ -468,6 +577,14 @@ private class DialDrag {
         startOffset = offset
         delta = Offset.Zero
         moved = false
+        aim(null)
+    }
+
+    fun aim(next: DialAim?) {
+        pending?.cancel()
+        pending = null
+        aim = next
+        into = next?.takeIf { it.merge }?.key
     }
 
     fun translation(state: LazyGridState, k: String): Offset {

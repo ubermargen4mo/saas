@@ -214,7 +214,7 @@ internal fun AddressBar(
                     }
                 }
                 if (withPicker) {
-                    Box(Modifier.padding(start = 4.dp)) { EnginePicker(engine, glass = browser.store.glass.enabled, onPick = onPickEngine) }
+                    Box(Modifier.padding(start = HripsLayout.chipInset(barHeight))) { EnginePicker(engine, glass = browser.store.glass.enabled, bar = barHeight, onPick = onPickEngine) }
                 } else if (inline) {
                     Spacer(Modifier.width(6.dp))
                     TabSiteIcon(tab, 18.dp, shape = CircleShape)
@@ -283,7 +283,7 @@ internal fun Browser.contextTabs(of: Tab): List<Tab> {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun TabStrip(browser: Browser, above: Boolean = false) {
+internal fun TabStrip(browser: Browser, above: Boolean = false, classic: ClassicHeader? = null) {
     val listState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
     var draggingId by remember { mutableStateOf<String?>(null) }
@@ -342,21 +342,29 @@ internal fun TabStrip(browser: Browser, above: Boolean = false) {
     }
 
     // Одна общая дорожка: вкладки делят её поровну, а когда становится тесно, прокручиваются.
-    val tabHeight = 30.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
-    val selectedColor = selectedFill()
+    val tabHeight = (if (classic != null) 36.dp else 30.dp) * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+    val selectedColor = classic?.paper ?: selectedFill()
+    val idleColor = classic?.idle ?: selectedColor.copy(alpha = 0f)
     val dragColor = selectedColor.compositeOver(MaterialTheme.colorScheme.surface)
     val lineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
-    HeaderPill(
-        Modifier.fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = if (above) 4.dp else 0.dp, bottom = if (above) 2.dp else 8.dp),
-    ) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(TrackPad)) {
+    val track: @Composable (@Composable () -> Unit) -> Unit = { body ->
+        if (classic != null) Box(Modifier.fillMaxWidth().padding(top = 6.dp)) { body() }
+        else HeaderPill(
+            Modifier.fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, top = if (above) 4.dp else 0.dp, bottom = if (above) 2.dp else 8.dp),
+        ) { body() }
+    }
+    track {
+    BoxWithConstraints(if (classic != null) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().padding(TrackPad)) {
         val count = shown.size.coerceAtLeast(1)
-        val share = ((maxWidth - TabGap * (count - 1)) / count).coerceAtLeast(TabMinWidth)
+        val share = if (classic != null) ((maxWidth - ClassicEdge * 2 - ClassicAdd - TabGap * (count - 1)) / count).coerceIn(ClassicMinWidth, ClassicMaxWidth)
+        else ((maxWidth - TabGap * (count - 1)) / count).coerceAtLeast(TabMinWidth)
         val tabWidth = animateDpAsState(share, MaterialTheme.motionScheme.defaultSpatialSpec<Dp>(), label = "tabShare")
+        Row(verticalAlignment = Alignment.CenterVertically) {
         LazyRow(
-            Modifier.fillMaxWidth().clip(CircleShape).wheelScroll(listState),
+            (if (classic != null) Modifier.weight(1f, fill = false) else Modifier.fillMaxWidth().clip(CircleShape)).wheelScroll(listState),
             state = listState,
+            contentPadding = PaddingValues(horizontal = if (classic != null) ClassicEdge else 0.dp),
             horizontalArrangement = Arrangement.spacedBy(TabGap),
         ) {
             itemsIndexed(shown, key = { _, t -> t.id }) { i, t ->
@@ -370,22 +378,22 @@ internal fun TabStrip(browser: Browser, above: Boolean = false) {
                 val held = dragging || settlingId == id
                 val isCurrent = t.id == browser.current.id
                 val tabColor = animateColorAsState(
-                    if (dragging) dragColor else if (isCurrent) selectedColor else selectedColor.copy(alpha = 0f),
+                    if (dragging) dragColor else if (isCurrent) selectedColor else idleColor,
                     MaterialTheme.motionScheme.defaultEffectsSpec<Color>(),
                     label = "tabStripColor",
                 )
                 val lift by animateFloatAsState(if (dragging) 1.03f else 1f, MaterialTheme.motionScheme.fastSpatialSpec<Float>(), label = "tabLift")
-                val shadow by animateDpAsState(if (dragging) 4.dp else 0.dp, label = "tabShadow")
-                val closable = isCurrent || share >= TabCloseWidth
+                val shadow by animateDpAsState(if (dragging && classic == null) 4.dp else 0.dp, label = "tabShadow")
+                val closable = classic != null || isCurrent || share >= TabCloseWidth
                 // Черта только между двумя невыбранными соседями: выбранную вкладку и так отделяет её подложка.
                 val line = animateFloatAsState(
-                    if (i > 0 && !held && !isCurrent && shown[i - 1].id != browser.current.id) 1f else 0f,
+                    if (i > 0 && !held && !isCurrent && shown[i - 1].id != browser.current.id && idleColor.alpha == 0f) 1f else 0f,
                     MaterialTheme.motionScheme.fastEffectsSpec<Float>(),
                     label = "tabLine",
                 )
                 Surface(
                     onClick = { browser.selectById(id) },
-                    shape = CircleShape,
+                    shape = if (classic != null) ClassicTabShape else CircleShape,
                     color = Color.Transparent, // заливка ниже, только при рисовании
                     shadowElevation = shadow,
                     modifier = Modifier
@@ -402,7 +410,7 @@ internal fun TabStrip(browser: Browser, above: Boolean = false) {
                             }
                         }
                         .then(if (growing) Modifier.clipToBounds() else Modifier)
-                        .then(if (held) Modifier.zIndex(1f) else Modifier.animateItem(fadeInSpec = null))
+                        .then(if (held) Modifier.zIndex(1f) else Modifier.zIndex(if (isCurrent) 0.5f else 0f).animateItem(fadeInSpec = null))
                         .middleClick { browser.closeById(id) }
                         .graphicsLayer {
                             translationX = if (held) dragOffset else 0f
@@ -440,11 +448,13 @@ internal fun TabStrip(browser: Browser, above: Boolean = false) {
                                 onDragEnd = { release() },
                                 onDragCancel = { release() },
                             )
-                        },
+                        }
+                        .then(if (classic != null) Modifier.classicTab(joined = isCurrent || dragging) { tabColor.value }.fillMaxSize() else Modifier),
                 ) {
-                    Box(Modifier.fillMaxSize().drawBehind { drawRect(tabColor.value) }) {
+                    Box(Modifier.fillMaxSize().then(if (classic != null) Modifier else Modifier.drawBehind { drawRect(tabColor.value) })) {
                         Row(
-                            Modifier.align(Alignment.Center).padding(horizontal = if (closable) 34.dp else 12.dp),
+                            if (classic != null) Modifier.align(Alignment.CenterStart).padding(start = 12.dp, end = 34.dp)
+                            else Modifier.align(Alignment.Center).padding(horizontal = if (closable) 34.dp else 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             TabGlyph(t, size = 16.dp)
@@ -461,7 +471,7 @@ internal fun TabStrip(browser: Browser, above: Boolean = false) {
                         if (closable) {
                             IconButton(
                                 onClick = { browser.closeById(id) },
-                                modifier = Modifier.align(Alignment.CenterStart).padding(start = 2.dp).size(28.dp),
+                                modifier = (if (classic != null) Modifier.align(Alignment.CenterEnd).padding(end = 4.dp) else Modifier.align(Alignment.CenterStart).padding(start = 2.dp)).size(28.dp),
                             ) {
                                 Icon(HripsIcons.Close, "Закрыть вкладку: ${t.label()}", Modifier.size(17.dp))
                             }
@@ -469,6 +479,10 @@ internal fun TabStrip(browser: Browser, above: Boolean = false) {
                     }
                 }
             }
+        }
+        if (classic != null) Box(Modifier.width(ClassicAdd), contentAlignment = Alignment.Center) {
+            NewTabButton(browser, Modifier.size(34.dp).clip(CircleShape).background(idleColor))
+        }
         }
     }
 }
@@ -679,7 +693,7 @@ internal fun InlineTabsRow(browser: Browser, showTabs: Boolean, modifier: Modifi
 }
 
 @Composable
-internal fun SiteHeaderTheme(siteColor: () -> Color?, glass: Boolean = false, content: @Composable () -> Unit) {
+internal fun SiteHeaderTheme(siteColor: () -> Color?, glass: Boolean = false, paint: Boolean = true, content: @Composable () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val site = siteColor()
     // Плавный переход рисует только фон. Палитра меняется один раз, а [content] стоит на одном месте: шапка
@@ -694,7 +708,7 @@ internal fun SiteHeaderTheme(siteColor: () -> Color?, glass: Boolean = false, co
         typography = MaterialTheme.typography,
     ) {
         CompositionLocalProvider(LocalContentColor provides ink, LocalIndication provides remember(ink) { PressHighlight(ink) }) {
-            Box(Modifier.fillMaxWidth().drawBehind { if (site != null && !glass) drawRect(bg.value) }) { content() }
+            Box(Modifier.fillMaxWidth().drawBehind { if (paint && site != null && !glass) drawRect(bg.value) }) { content() }
         }
     }
 }
@@ -729,7 +743,12 @@ internal fun flatFill(): Color = LocalHeaderFill.current ?: MaterialTheme.colorS
 @Composable
 internal fun selectedFill(): Color {
     val cs = MaterialTheme.colorScheme
-    return if (cs.onSurface.luminance() > cs.surface.luminance()) cs.onSurface.copy(alpha = 0.16f) else lerp(cs.surface, Color.White, 0.7f)
+    return when {
+        cs.onSurface.luminance() > cs.surface.luminance() -> cs.onSurface.copy(alpha = 0.16f)
+        // Светлое стекло на белом сайте само почти белое: белая вкладка на нём пропадала.
+        LocalHeaderGlass.current != null -> cs.onSurface.copy(alpha = 0.10f)
+        else -> lerp(cs.surface, Color.White, 0.7f)
+    }
 }
 
 /** Высота капсул шапки: место под палец как на телефоне, 44 dp как в Safari. */

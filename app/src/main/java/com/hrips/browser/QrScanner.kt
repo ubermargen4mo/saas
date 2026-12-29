@@ -26,6 +26,7 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -40,10 +41,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,10 +60,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,7 +92,6 @@ fun QrScannerScreen(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
-    val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
 
     var granted by remember { mutableStateOf(hasCameraPermission(context)) }
@@ -116,18 +121,7 @@ fun QrScannerScreen(
                 },
             )
             if (result == null) {
-                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(250.dp).border(3.dp, Color.White.copy(alpha = 0.9f), HripsShapes.L))
-                    Spacer(Modifier.height(16.dp))
-                    Surface(shape = RoundedCornerShape(50), color = Color.Black.copy(alpha = 0.5f)) {
-                        Text(
-                            "Наведите камеру на QR-код",
-                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            color = Color.White,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
+                ScannerFrame(Modifier.align(Alignment.Center))
             }
         } else {
             Column(
@@ -143,7 +137,7 @@ fun QrScannerScreen(
                 )
                 if (!failed) {
                     Button(onClick = { permission.launch(Manifest.permission.CAMERA) }) { Text("Разрешить") }
-                    HripsTextButton(onClick = {
+                    LensButton(onClick = {
                         runCatching {
                             context.startActivity(
                                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri())
@@ -155,17 +149,12 @@ fun QrScannerScreen(
             }
         }
 
-        Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp).align(Alignment.TopCenter),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FilledTonalIconButton(onClick = onClose) { Icon(HripsIcons.Close, "Закрыть") }
-            if (hasFlash && result == null) {
-                if (torch) Button(onClick = { torch = false }) { Text("Фонарик выкл.") }
-                else FilledTonalButton(onClick = { torch = true }) { Text("Фонарик") }
-            }
-        }
+        ScannerTopBar(
+            torch = torch.takeIf { hasFlash && result == null },
+            onTorch = { torch = it },
+            onClose = onClose,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
 
         result?.let { text ->
             ResultPanel(
@@ -174,6 +163,69 @@ fun QrScannerScreen(
                 onAgain = { result = null },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
+        }
+    }
+}
+
+/** Рамка прицела с подсказкой под ней. */
+@Composable
+internal fun ScannerFrame(modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(250.dp).border(3.dp, Color.White.copy(alpha = 0.9f), HripsShapes.L))
+        Spacer(Modifier.height(16.dp))
+        Surface(shape = CircleShape, color = lensFill(cs), contentColor = cs.onSurface, border = lensEdge(cs)) {
+            Text(
+                "Наведите камеру на QR-код",
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
+/** [torch] = null, когда фонарика нет или он сейчас не нужен. */
+@Composable
+internal fun ScannerTopBar(torch: Boolean?, onTorch: (Boolean) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().statusBarsPadding().padding(12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LensButton(onClick = onClose, round = true) { Icon(HripsIcons.Close, "Закрыть", Modifier.size(24.dp)) }
+        if (torch != null) {
+            LensButton(onClick = { onTorch(!torch) }, active = torch) { Text(if (torch) "Фонарик выкл." else "Фонарик") }
+        }
+    }
+}
+
+/** Подложка поверх камеры: светлая в светлой теме, тёмная в тёмной. Картинка просвечивает, надпись читается на любом фоне. */
+internal fun lensFill(cs: ColorScheme): Color =
+    if (cs.surface.luminance() > 0.18f) cs.surface.copy(alpha = 0.74f) else cs.surfaceContainerHigh.copy(alpha = 0.72f)
+
+/** Тонкая кромка, чтобы тёмная кнопка не терялась на тёмном кадре. */
+private fun lensEdge(cs: ColorScheme) =
+    BorderStroke(0.8.dp, Color.White.copy(alpha = if (cs.surface.luminance() > 0.18f) 0.55f else 0.22f))
+
+/** Кнопка поверх камеры. [active]: включённый фонарик, цвет темы на той же полупрозрачной подложке. */
+@Composable
+private fun LensButton(
+    onClick: () -> Unit,
+    round: Boolean = false,
+    active: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (active) cs.primary.copy(alpha = 0.86f) else lensFill(cs),
+        contentColor = if (active) cs.onPrimary else cs.onSurface,
+        border = lensEdge(cs),
+        modifier = (if (round) Modifier.size(48.dp) else Modifier.height(48.dp)).semantics { role = Role.Button },
+    ) {
+        Box(Modifier.padding(horizontal = if (round) 0.dp else 20.dp), contentAlignment = Alignment.Center) {
+            ProvideTextStyle(MaterialTheme.typography.labelLarge, content)
         }
     }
 }

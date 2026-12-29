@@ -130,23 +130,23 @@ private fun GlassSample(style: GlassStyle) {
         PandaArticle(Modifier.matchParentSize().glassSource(glass))
         Row(
             Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).fillMaxWidth().glassStrip(glass).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BarPill(palette, Modifier.size(38.dp)) {
-                Box(contentAlignment = Alignment.Center) { Icon(HripsIcons.ChevronBack, null, Modifier.size(21.dp)) }
+            BarPill(palette, Modifier.size(HripsLayout.BarHeight)) {
+                Box(contentAlignment = Alignment.Center) { Icon(HripsIcons.ChevronBack, null, Modifier.size(24.dp)) }
             }
-            BarPill(palette, Modifier.height(38.dp).weight(1f)) {
+            BarPill(palette, Modifier.height(HripsLayout.BarHeight).weight(1f)) {
                 Row(Modifier.padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(HripsIcons.SiteMenu, null, Modifier.size(17.dp))
+                    Icon(HripsIcons.SiteMenu, null, Modifier.size(22.dp))
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         Text("Panda", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Icon(HripsIcons.Refresh, null, Modifier.size(17.dp))
+                    Icon(HripsIcons.Refresh, null, Modifier.size(22.dp))
                 }
             }
-            BarPill(palette, Modifier.size(38.dp)) {
-                Box(contentAlignment = Alignment.Center) { Icon(if (style.tabsFirst) HripsIcons.StackedTabs else HripsIcons.More, null, Modifier.size(21.dp)) }
+            BarPill(palette, Modifier.size(HripsLayout.BarHeight)) {
+                Box(contentAlignment = Alignment.Center) { if (style.tabsFirst) TabsIcon(3, null, size = 24.dp) else Icon(HripsIcons.More, null, Modifier.size(24.dp)) }
             }
         }
     }

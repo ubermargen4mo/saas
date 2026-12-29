@@ -96,7 +96,7 @@ fun DownloadsScreen(downloads: Downloads, onBack: () -> Unit) {
                         IconButton(onClick = { downloads.resumeAll() }) { Icon(HripsIcons.Play, "Продолжить все") }
                     }
                     if (all.any { !downloads.isOngoing(it) }) {
-                        IconButton(onClick = { downloads.clearFinished() }) { Icon(HripsIcons.Trash, "Очистить список") }
+                        IconButton(onClick = { downloads.clearFinished() }) { Icon(HripsIcons.Broom, "Очистить список") }
                     }
                 },
             )

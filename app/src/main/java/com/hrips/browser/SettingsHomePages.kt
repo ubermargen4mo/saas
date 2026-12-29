@@ -121,10 +121,10 @@ private fun TabsSection(st: Store) {
             add { shape ->
                 LookCard(shape, "Вид") {
                     PreviewChoiceRow(
-                        options = listOf(TABS_STYLE_STRIP, TABS_STYLE_INLINE),
+                        options = listOf(TABS_STYLE_STRIP, TABS_STYLE_CLASSIC, TABS_STYLE_INLINE),
                         isSelected = { st.tabsStyle == it },
-                        label = { if (it == TABS_STYLE_STRIP) "Отдельная полоса" else "В строке адреса" },
-                        supporting = { if (it == TABS_STYLE_STRIP) "Вкладки в своей строке или сбоку" else "Нажатая вкладка становится адресом" },
+                        label = { when (it) { TABS_STYLE_STRIP -> "Отдельная полоса"; TABS_STYLE_CLASSIC -> "Классические"; else -> "В строке адреса" } },
+                        supporting = { when (it) { TABS_STYLE_STRIP -> "Вкладки в своей строке или сбоку"; TABS_STYLE_CLASSIC -> "Сверху, открытая сливается с панелью"; else -> "Нажатая вкладка становится адресом" } },
                         onSelect = { st.updateTabsStyle(it) },
                     ) { v -> TabsMock(style = v, pos = st.tabsPos) }
                 }

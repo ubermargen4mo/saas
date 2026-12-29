@@ -646,7 +646,7 @@ internal fun BottomBar(
                     Crossfade(targetState = tab.home, animationSpec = tween(160), label = "barMode") { home ->
                         if (home) {
                             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.padding(start = 6.dp)) { EnginePicker(engine, glass = glass != null, onPick = onPickEngine) }
+                                Box(Modifier.padding(start = HripsLayout.chipInset(HripsLayout.BarHeight))) { EnginePicker(engine, glass = glass != null, onPick = onPickEngine) }
                                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                                     Text(
                                         "Поиск",
@@ -654,11 +654,11 @@ internal fun BottomBar(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         color = cs.onSurfaceVariant,
-                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = HripsLayout.BarTextSp.sp, fontWeight = FontWeight.Medium),
                                     )
                                 }
                                 BarButton(onClick = onSearchImage, modifier = Modifier.size(40.dp)) {
-                                    Icon(HripsIcons.Image, "Поиск по фото", Modifier.size(22.dp))
+                                    Icon(HripsIcons.ImageSearch, "Поиск по фото", Modifier.size(22.dp))
                                 }
                                 BarButton(onClick = onScanQr, modifier = Modifier.size(40.dp)) {
                                     Icon(HripsIcons.QrScan, "Сканировать QR-код", Modifier.size(22.dp))
@@ -668,13 +668,13 @@ internal fun BottomBar(
                         } else {
                             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
-                                    Modifier.shrinkWidth(t).width(40.dp).fillMaxHeight(),
+                                    Modifier.shrinkWidth(t).width(44.dp).fillMaxHeight(),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     BarButton(
                                         onClick = { if (tab.home) onAddress() else onPageOptions() },
                                         inert = collapsed,
-                                        modifier = Modifier.size(36.dp),
+                                        modifier = Modifier.size(40.dp),
                                     ) { PageMenuGlyph(tab) }
                                 }
 
@@ -721,7 +721,7 @@ internal fun BottomBar(
                                     }
                                 }
 
-                                val audioW = animateDpAsState(if (tab.soundShown) 66.dp else 40.dp, tween(200), label = "barAudioW")
+                                val audioW = animateDpAsState(if (tab.soundShown) 72.dp else 44.dp, tween(200), label = "barAudioW")
                                 Box(
                                     Modifier.shrinkWidth(t).widthOf { audioW.value }.fillMaxHeight(),
                                     contentAlignment = Alignment.Center,
@@ -729,7 +729,7 @@ internal fun BottomBar(
                                     if (!tab.home) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             SoundSlot(tab, 24.dp, touch = 30.dp)
-                                            BarButton(onClick = { tab.reloadOrStop() }, inert = collapsed, modifier = Modifier.size(36.dp)) {
+                                            BarButton(onClick = { tab.reloadOrStop() }, inert = collapsed, modifier = Modifier.size(40.dp)) {
                                                 ReloadGlyph(tab)
                                             }
                                         }
@@ -767,7 +767,7 @@ internal fun BottomBar(
                         modifier = Modifier.size(HripsLayout.BarHeight),
                     ) {
                         when {
-                            tabsFirst -> Icon(HripsIcons.StackedTabs, "Вкладки: $tabCount", Modifier.size(24.dp))
+                            tabsFirst -> TabsIcon(tabCount, "Вкладки: $tabCount")
                             else -> Icon(HripsIcons.More, "Меню", Modifier.size(24.dp))
                         }
                     }
