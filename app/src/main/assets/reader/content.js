@@ -51,8 +51,9 @@
   }
 
   function report() {
-    send({ t: 'state', active: !!view }, function (ok) { if (!ok) retryLater(report); });
+    // Тема раньше состояния: шапка и строка адреса сразу берут цвет читалки, без вспышки чужого.
     if (view) reportPrefs();
+    send({ t: 'state', active: !!view }, function (ok) { if (!ok) retryLater(report); });
   }
 
   function reportPrefs() {

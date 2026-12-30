@@ -2,11 +2,9 @@ package com.hrips.browser.screens
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.hrips.browser.PrimaryAction
 import androidx.compose.material3.Text
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -72,14 +70,16 @@ class GlassScreens : Tour("glass") {
         click("Меню сайта", desc = true)
         val reader = compose.onNodeWithText("Режим чтения").assertIsDisplayed()
         val toggle = compose.onNodeWithText("Без рекламы").assertIsDisplayed()
-        val y = reader.fetchSemanticsNode().boundsInWindow.top
+        check(reader.fetchSemanticsNode().boundsInWindow.bottom <= toggle.fetchSemanticsNode().boundsInWindow.top)
+        val find = compose.onNodeWithContentDescription("Найти на странице").assertIsDisplayed()
+        val y = find.fetchSemanticsNode().boundsInWindow.top
         check(y > toggle.fetchSemanticsNode().boundsInWindow.bottom)
         check(y > compose.activity.resources.displayMetrics.heightPixels * 0.77f)
         check(!has("Сохранить как PDF"))
         shot("site_sheet")
         click("Ещё действия")
         check(has("Сохранить как PDF") && has("Снимок страницы"))
-        reader.assertIsDisplayed()
+        find.assertIsDisplayed()
         shot("site_more")
         click("Найти на странице", desc = true)
         check(!has("Без рекламы"))
@@ -122,9 +122,7 @@ class GlassScreens : Tour("glass") {
             HripsTheme(mode = THEME_MODE_DARK) {
                 PictureWindow(ready, "Tide", {}) {
                     androidx.compose.foundation.layout.Column(Modifier.padding(vertical = 10.dp)) {
-                        Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                            PrimaryAction(HripsIcons.Download, "Сохранить ${ready.resolution}") { saved = true }
-                        }
+                        ActionLine(HripsIcons.Download, "Сохранить ${ready.resolution}") { saved = true }
                         ActionLine(HripsIcons.Add, "Открыть в новой вкладке", onClick = {})
                         ActionLine(HripsIcons.Copy, "Скопировать изображение", onClick = {})
                         ActionLine(HripsIcons.Share, "Поделиться адресом", onClick = {})

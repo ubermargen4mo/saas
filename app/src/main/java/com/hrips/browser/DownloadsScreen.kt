@@ -1,6 +1,5 @@
 package com.hrips.browser
 
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -9,31 +8,27 @@ import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.WavyProgressIndicatorDefaults
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,26 +37,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.lazy.items as lazyItems
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DownloadsScreen(downloads: Downloads, onBack: () -> Unit) {
     val context = LocalContext.current
     var filter by remember { mutableStateOf<FileKind?>(null) }
     var query by remember { mutableStateOf("") }
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var pickedDay by remember { mutableStateOf<Long?>(null) }
+    var showDays by remember { mutableStateOf(false) }
+    val wide = isWideWindow()
 
     val all = downloads.items.toList()
-    val kinds = remember(all) {
-        val present = all.mapTo(mutableSetOf(), ::fileKind)
-        FileKind.entries.filter { it in present }
-    }
+    val kinds = remember(all) { kindsByCount(all.map(::fileKind)) }
     val activeFilter = filter?.takeIf { it in kinds }
     val q = query.trim()
     val shown = remember(all, activeFilter, q) {
@@ -70,106 +63,111 @@ fun DownloadsScreen(downloads: Downloads, onBack: () -> Unit) {
         }
     }
     val list = rememberLazyListState()
-    val rows = LocalSwipeGroup.current
-    LaunchedEffect(list, rows) { snapshotFlow { list.isScrollInProgress }.collect { if (it) rows.open = null } }
-    val running = shown.filter { downloads.isOngoing(it) }
     val done = shown.filter { it.status == DlStatus.DONE }
-    val failed = shown.filter { it.status == DlStatus.FAILED || it.status == DlStatus.CANCELLED }
+    val days = remember(done, done.map { it.finishedAt }) { downloadDays(done) { it.finishedAt } }
+    val today = startOfDay(System.currentTimeMillis())
+    val dayCounts = remember(days) { days.mapNotNull { (day, files) -> day?.let { VisitDay(it, files.size) } } }
+    // День мог опустеть после удаления, поиска или смены вида: тогда снова видны все.
+    val day = pickedDay?.takeIf { picked -> dayCounts.any { it.start == picked } }
+    // В выбранном дне только его файлы: идущие и неудачные ещё ни к какому дню не относятся.
+    val running = if (day != null) emptyList() else shown.filter { downloads.isOngoing(it) }
+    val failed = if (day != null) emptyList() else shown.filter { it.status == DlStatus.FAILED || it.status == DlStatus.CANCELLED }
+    val shownDays = if (day != null) days.filter { it.first == day } else days
+    LaunchedEffect(day) { list.scrollToItem(0) }
 
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .consumeTaps()
-            .nestedScroll(scroll.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            PageTopBar(
-                title = "Загрузки",
-                onBack = onBack,
-                scroll = scroll,
-                onTop = { list.glideToTop() },
-                actions = {
-                    if (all.any { downloads.isActive(it) && it.canPause }) {
-                        IconButton(onClick = { downloads.pauseAll() }) { Icon(HripsIcons.Pause, "Приостановить все") }
-                    }
-                    if (all.any { it.status == DlStatus.PAUSED }) {
-                        IconButton(onClick = { downloads.resumeAll() }) { Icon(HripsIcons.Play, "Продолжить все") }
-                    }
-                    if (all.any { !downloads.isOngoing(it) }) {
-                        IconButton(onClick = { downloads.clearFinished() }) { Icon(HripsIcons.Broom, "Очистить список") }
-                    }
-                },
-            )
+    ListPage(
+        title = "Загрузки",
+        onBack = onBack,
+        actions = {
+            if (!wide && (dayCounts.size > 1 || day != null)) {
+                IconButton(onClick = { showDays = true }) {
+                    Icon(HripsIcons.Calendar, "Выбрать день", tint = if (day != null) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                }
+            }
+            if (all.any { downloads.isActive(it) && it.canPause }) {
+                IconButton(onClick = { downloads.pauseAll() }) { Icon(HripsIcons.Pause, "Приостановить все") }
+            }
+            if (all.any { it.status == DlStatus.PAUSED }) {
+                IconButton(onClick = { downloads.resumeAll() }) { Icon(HripsIcons.Play, "Продолжить все") }
+            }
+            if (all.any { !downloads.isOngoing(it) }) {
+                IconButton(onClick = { downloads.clearFinished() }) { Icon(HripsIcons.Trash, "Очистить список") }
+            }
         },
-    ) { pad ->
-        LazyColumn(
-            Modifier.fillMaxSize().padding(pad).topFade(MaterialTheme.colorScheme.surface, rememberTopFade(list)),
-            state = list,
-            contentPadding = PaddingValues(start = HripsLayout.PageGutter, end = HripsLayout.PageGutter, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (all.isNotEmpty()) {
-                item {
-                    Column(Modifier.widthIn(max = HripsLayout.PageMaxWidth).fillMaxWidth()) {
-                        PageSearchField("Поиск в загрузках", query) { query = it }
-                        if (kinds.size > 1) {
-                            LazyRow(
-                                Modifier.padding(top = 12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                item {
-                                    FilterChip(
-                                        selected = activeFilter == null,
-                                        onClick = { filter = null },
-                                        label = { Text("Все") },
-                                        shape = CircleShape,
-                                        leadingIcon = if (activeFilter == null) {
-                                            { Icon(HripsIcons.Check, null, Modifier.size(18.dp)) }
-                                        } else null,
-                                    )
-                                }
-                                lazyItems(kinds) { k ->
-                                    val sel = activeFilter == k
-                                    FilterChip(
-                                        selected = sel,
-                                        onClick = { filter = if (sel) null else k },
-                                        label = { Text(k.label) },
-                                        shape = CircleShape,
-                                        leadingIcon = { Icon(if (sel) HripsIcons.Check else kindIcon(k), null, Modifier.size(18.dp)) },
-                                    )
-                                }
+        side = if (wide && dayCounts.isNotEmpty()) ({ DaysPane(dayCounts, done.size, day, today) { pickedDay = it } }) else null,
+        listState = list,
+    ) {
+        if (all.isNotEmpty()) {
+            item {
+                Column(Modifier.widthIn(max = HripsLayout.PageMaxWidth).fillMaxWidth()) {
+                    PageSearchField("Поиск в загрузках", query) { query = it }
+                    if (kinds.size > 1) {
+                        LazyRow(
+                            Modifier.padding(top = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            item {
+                                FilterChip(
+                                    selected = activeFilter == null,
+                                    onClick = { filter = null },
+                                    label = { Text("Все") },
+                                    shape = CircleShape,
+                                    leadingIcon = if (activeFilter == null) {
+                                        { Icon(HripsIcons.Check, null, Modifier.size(18.dp)) }
+                                    } else null,
+                                )
+                            }
+                            lazyItems(kinds, key = { it.name }) { k ->
+                                val sel = activeFilter == k
+                                FilterChip(
+                                    selected = sel,
+                                    onClick = { filter = if (sel) null else k },
+                                    label = { Text(k.label) },
+                                    shape = CircleShape,
+                                    leadingIcon = { Icon(if (sel) HripsIcons.Check else kindIcon(k), null, Modifier.size(18.dp)) },
+                                )
                             }
                         }
                     }
                 }
             }
+        }
 
-            if (shown.isEmpty()) {
-                item {
-                    EmptyState(
-                        icon = if (all.isNotEmpty()) HripsIcons.Search else HripsIcons.Download,
-                        title = if (all.isNotEmpty()) "Ничего не найдено" else "Загрузок пока нет",
-                        text = if (all.isNotEmpty()) "Попробуйте другой запрос или тип файла" else "Файлы, которые вы скачаете, появятся здесь",
-                        modifier = Modifier.padding(top = 24.dp),
-                        badge = Badge.COOKIE9,
-                    )
-                }
-            }
+        if (!wide && day != null) item(key = "picked") {
+            PickedDayPill(dayTitle(context, day, today, short = true), onOpen = { showDays = true }, onClear = { pickedDay = null }, Modifier.animateItem())
+        }
 
-            if (running.isNotEmpty()) {
-                item { SectionHeader("Загружаются", runningSummary(context, running)) }
-                group(running, downloads)
-            }
-            if (done.isNotEmpty()) {
-                item { SectionHeader("Завершено") }
-                group(done, downloads)
-            }
-            if (failed.isNotEmpty()) {
-                item { SectionHeader("Не удалось") }
-                group(failed, downloads)
+        if (shown.isEmpty()) {
+            item {
+                EmptyState(
+                    icon = if (all.isNotEmpty()) HripsIcons.Search else HripsIcons.Download,
+                    title = if (all.isNotEmpty()) "Ничего не найдено" else "Загрузок пока нет",
+                    text = if (all.isNotEmpty()) "Попробуйте другой запрос или тип файла" else "Файлы, которые вы скачаете, появятся здесь",
+                    modifier = Modifier.padding(top = 24.dp),
+                    badge = Badge.COOKIE9,
+                )
             }
         }
+
+        if (running.isNotEmpty()) {
+            item { SectionHeader("Загружаются", runningSummary(context, running)) }
+            group(running, downloads)
+        }
+        // Над днями: под длинным списком готовых неудачные были бы не видны.
+        if (failed.isNotEmpty()) {
+            item { SectionHeader("Не удалось") }
+            group(failed, downloads)
+        }
+        shownDays.forEach { (date, files) ->
+            item(key = "day$date", contentType = "day") {
+                SectionHeader(if (date != null) dayTitle(context, date, today) else if (days.size > 1) "Раньше" else "Завершено")
+            }
+            group(files, downloads)
+        }
+    }
+
+    if (showDays && !wide) {
+        DaysSheet("Загрузки по дням", dayCounts, day, today, { ruPlural(it, "файл", "файла", "файлов") }, onSelect = { pickedDay = it }, onDismiss = { showDays = false })
     }
 }
 
@@ -201,7 +199,7 @@ private fun SectionHeader(title: String, trailing: String? = null) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun DownloadRow(d: DownloadItem, shape: Shape, downloads: Downloads) {
+internal fun DownloadRow(d: DownloadItem, shape: Shape, downloads: Downloads, compact: Boolean = false, onOpened: () -> Unit = {}) {
     val context = LocalContext.current
     val status = d.status
     var menu by remember { mutableStateOf(false) }
@@ -211,38 +209,34 @@ private fun DownloadRow(d: DownloadItem, shape: Shape, downloads: Downloads) {
 
     Surface(
         shape = shape,
-        color = cs.surfaceContainerHigh,
+        color = if (compact) Color.Transparent else cs.surfaceContainerHigh,
+        contentColor = cs.onSurface,
         modifier = Modifier.fillMaxWidth().clip(shape),
-        onClick = { if (status == DlStatus.DONE) downloads.open(d) },
+        onClick = { if (status == DlStatus.DONE) { onOpened(); downloads.open(d) } },
         enabled = status == DlStatus.DONE,
     ) {
-        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            KindBadge(fileKind(d), 48.dp)
-            Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+        val side = if (compact) 12.dp else 16.dp
+        val gap = if (compact) 8.dp else 12.dp
+        Row(Modifier.padding(start = side, end = 4.dp, top = gap, bottom = gap), verticalAlignment = Alignment.CenterVertically) {
+            KindBadge(fileKind(d), if (compact) 40.dp else 48.dp)
+            Column(Modifier.weight(1f).padding(horizontal = side)) {
                 Text(d.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 when (status) {
                     DlStatus.QUEUED, DlStatus.RUNNING, DlStatus.PAUSED, DlStatus.WAITING -> {
                         Spacer(Modifier.height(8.dp))
                         val known = d.total > 0
                         val fraction = if (known) (d.done.toFloat() / d.total).coerceIn(0f, 1f) else 0f
-                        when {
-                            d.saving -> LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            status == DlStatus.RUNNING && known ->
-                                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                            status == DlStatus.RUNNING || (status == DlStatus.QUEUED && !known) ->
-                                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            else -> LinearProgressIndicator(
-                                progress = { fraction },
-                                modifier = Modifier.fillMaxWidth(),
-                                color = if (status == DlStatus.PAUSED) cs.outline else cs.primary,
-                            )
+                        if (d.saving || (!known && (status == DlStatus.RUNNING || status == DlStatus.QUEUED))) {
+                            LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        } else {
+                            DownloadWave(fraction, moving = status == DlStatus.RUNNING, color = if (status == DlStatus.PAUSED) cs.outline else cs.primary)
                         }
                         Spacer(Modifier.height(6.dp))
-                        Text(runningLine(context, d), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        Text(runningLine(context, d, speed = !compact), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                     }
                     DlStatus.DONE -> Text(
                         Formatter.formatShortFileSize(context, d.done) +
-                            if (d.finishedAt > 0) " • " + downloadTime(d.finishedAt) else "",
+                            if (d.finishedAt > 0) " • " + downloadTime(d.finishedAt, withDate = compact) else "",
                         style = MaterialTheme.typography.bodyMedium,
                         color = cs.onSurfaceVariant,
                     )
@@ -284,12 +278,12 @@ private fun DownloadRow(d: DownloadItem, shape: Shape, downloads: Downloads) {
                         DropdownMenuItem(
                             text = { Text("Открыть") },
                             leadingIcon = { Icon(HripsIcons.Open, null) },
-                            onClick = { menu = false; downloads.open(d) },
+                            onClick = { menu = false; onOpened(); downloads.open(d) },
                         )
                         DropdownMenuItem(
                             text = { Text("Поделиться") },
                             leadingIcon = { Icon(HripsIcons.Share, null) },
-                            onClick = { menu = false; downloads.share(d) },
+                            onClick = { menu = false; onOpened(); downloads.share(d) },
                         )
                         DropdownMenuItem(
                             text = { Text("Убрать из списка") },
@@ -344,7 +338,22 @@ private fun DownloadRow(d: DownloadItem, shape: Shape, downloads: Downloads) {
     }
 }
 
-private fun runningLine(context: Context, d: DownloadItem): String {
+/** Ход загрузки волной. На паузе и в ожидании волна распрямляется, точки в конце дорожки нет. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun DownloadWave(fraction: Float, moving: Boolean, color: Color) {
+    val shown by animateFloatAsState(fraction, WavyProgressIndicatorDefaults.ProgressAnimationSpec, label = "downloadWave")
+    LinearWavyProgressIndicator(
+        progress = { shown },
+        modifier = Modifier.fillMaxWidth(),
+        color = color,
+        stopSize = 0.dp,
+        amplitude = { if (moving) WavyProgressIndicatorDefaults.indicatorAmplitude(it) else 0f },
+    )
+}
+
+/** [speed] = false в окошке: там скорость уже стоит в заголовке. */
+private fun runningLine(context: Context, d: DownloadItem, speed: Boolean): String {
     val done = Formatter.formatShortFileSize(context, d.done)
     val head = if (d.total > 0) "$done из ${Formatter.formatShortFileSize(context, d.total)}" else done
     return when {
@@ -353,14 +362,14 @@ private fun runningLine(context: Context, d: DownloadItem): String {
         d.status == DlStatus.WAITING -> (d.waitReason ?: "Ожидание") + " • $head"
         d.status == DlStatus.QUEUED -> if (d.done > 0) "В очереди • $head" else "В очереди"
         else -> {
-            val tail = if (d.speed > 0) " • ${Formatter.formatFileSize(context, d.speed)}/с" else ""
+            val tail = if (speed && d.speed > 0) " • ${Formatter.formatFileSize(context, d.speed)}/с" else ""
             val left = if (d.total > 0 && d.speed > 0) " • осталось ${duration(((d.total - d.done) / d.speed).coerceAtLeast(0))}" else ""
             head + tail + left
         }
     }
 }
 
-private fun runningSummary(context: Context, running: List<DownloadItem>): String? {
+internal fun runningSummary(context: Context, running: List<DownloadItem>): String? {
     var speed = 0L
     var left: Long? = null
     var unknown = false
@@ -377,10 +386,12 @@ private fun runningSummary(context: Context, running: List<DownloadItem>): Strin
     return if (!unknown && seconds != null && seconds > 0) "$s • через ${duration(seconds)}" else s
 }
 
+private val timeFormat = java.time.format.DateTimeFormatter.ofPattern("HH:mm", java.util.Locale.ROOT)
 private val dateFormat = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy · HH:mm", java.util.Locale.ROOT)
 
-internal fun downloadTime(finishedAt: Long): String =
-    java.time.Instant.ofEpochMilli(finishedAt).atZone(java.time.ZoneId.systemDefault()).format(dateFormat)
+/** [withDate] = false на странице: там день уже в заголовке. */
+internal fun downloadTime(finishedAt: Long, withDate: Boolean): String =
+    java.time.Instant.ofEpochMilli(finishedAt).atZone(java.time.ZoneId.systemDefault()).format(if (withDate) dateFormat else timeFormat)
 
 private fun duration(sec: Long): String = when {
     sec <= 0 -> "меньше секунды"

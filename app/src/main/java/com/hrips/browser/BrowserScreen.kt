@@ -117,6 +117,7 @@ fun BrowserScreen(browser: Browser) {
     var showSitePerms by remember { mutableStateOf(false) }
     var showPasswords by remember { mutableStateOf(false) }
     var showDownloads by remember { mutableStateOf(false) }
+    var showRecentDownloads by remember { mutableStateOf(false) }
     var showExtManager by remember { mutableStateOf(false) }
     var showExtMenu by remember { mutableStateOf(false) }
     var showExtSheet by remember { mutableStateOf(false) }
@@ -162,6 +163,7 @@ fun BrowserScreen(browser: Browser) {
         showBookmarks = false
         showExtManager = false
         showExtMenu = false
+        showRecentDownloads = false
         showExtSheet = false
         findOpen = false
         oneOff = null
@@ -232,6 +234,7 @@ fun BrowserScreen(browser: Browser) {
     var immersive by remember { mutableStateOf(false) }
     LaunchedEffect(tab) { immersive = false }
     val fs = tab.fullscreen || immersive
+    LaunchedEffect(wide, fs) { if (!wide || fs) showRecentDownloads = false }
     LaunchedEffect(fs) {
         val w = activity?.window ?: return@LaunchedEffect
         val c = WindowCompat.getInsetsController(w, w.decorView)
@@ -457,7 +460,10 @@ fun BrowserScreen(browser: Browser) {
     }
     val statusColor = MaterialTheme.colorScheme.surface
     // Читается в шапке и в эффекте ниже, а не здесь: сайт меняет цвет при прокрутке, весь экран от этого не пересобирается.
-    val siteColor = { if (wide && !tab.home && !tab.isPrivate && !tab.errorPage) tab.themeColor else null }
+    val appDark = isAppDark()
+    val siteColor = { if (wide && !tab.home && !tab.isPrivate && !tab.errorPage) pageColor(tab, top = true, appDark) else null }
+    // Читалка на весь экран: полоса строки состояния телефона и значки системы тоже на её листе.
+    val paper = { if (tab.readerActive && !tab.home && !tab.isPrivate && !tab.errorPage) pageColor(tab, top = true, appDark) else null }
     val siteOnTop = wide && (!overlayOpen || showSearch) && !fs && store.firstRunDone
     // Маленькие меню обои не закрывают, полноэкранные страницы закрывают.
     val pageCovers = (showSearch && !wide) || showTabs || showHistory || showBookmarks || showSettings || showSitePerms ||
@@ -467,15 +473,16 @@ fun BrowserScreen(browser: Browser) {
         activity?.window?.setBackgroundDrawable(statusColor.toArgb().toDrawable())
     }
     val searchCovers = showSearch && !wide
-    LaunchedEffect(activity, statusColor, siteOnTop, fs, artBright, tab, searchCovers, store.glass.enabled) {
+    LaunchedEffect(activity, statusColor, appDark, siteOnTop, fs, artBright, tab, searchCovers, pageCovers, store.glass.enabled) {
         val window = activity?.window ?: return@LaunchedEffect
         // На фоне L≈0.18 контраст чёрного и белого равен, не L=0.5.
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         snapshotFlow {
-            val top = (if (siteOnTop) siteColor() else null) ?: statusColor
+            val sheet = if (pageCovers || fs) null else paper()
+            val top = (if (siteOnTop) siteColor() else null) ?: sheet ?: statusColor
             // Открытый поиск телефона закрывает весь экран и бывает светлым при тёмной теме.
-            val search = if (searchCovers) siteSearchLight(tab, store.glass.enabled, top = false) else null
-            (search ?: artBright ?: (top.luminance() > 0.179f)) to (search ?: artBright ?: (statusColor.luminance() > 0.179f))
+            val search = if (searchCovers) siteSearchLight(tab, store.glass.enabled, top = false, dark = appDark) else null
+            (search ?: artBright ?: (top.luminance() > 0.179f)) to (search ?: artBright ?: ((sheet ?: statusColor).luminance() > 0.179f))
         }.collect { (top, bottom) ->
             controller.isAppearanceLightStatusBars = top
             controller.isAppearanceLightNavigationBars = bottom
@@ -511,7 +518,7 @@ fun BrowserScreen(browser: Browser) {
         HeaderFrame(if (glassTop) glass else null, scrolled = pageUnder && if (tab.home) homeScrolled else tab.scrolled) {
         Column(Modifier.fillMaxWidth()) {
         val classic = if (classicTabs) rememberClassicHeader(tabsVisible) else null
-        Column(Modifier.fillMaxWidth().then(if (wide) Modifier else Modifier.background(statusColor)).classicTrack(classic).windowInsetsPadding(statusInsets)) {
+        Column(Modifier.fillMaxWidth().then(if (wide) Modifier else Modifier.background(paper() ?: statusColor)).classicTrack(classic).windowInsetsPadding(statusInsets)) {
             if (classic != null) {
                 AnimatedVisibility(visible = tabsVisible) { TabStrip(browser, classic = classic) }
             }
@@ -642,7 +649,10 @@ fun BrowserScreen(browser: Browser) {
                             },
                         ) { Icon(pin.icon(), pin.title, ic) }
                     }
-                    AnimatedDownloadsSlot(browser.downloads, onClick = { showDownloads = true }, size = bs)
+                    ToolbarDownloads(
+                        browser.downloads, bs, open = showRecentDownloads, onOpen = { showRecentDownloads = it },
+                        onAll = { showDownloads = true },
+                    )
                     BarButton(modifier = Modifier.size(bs), onClick = { showTools = true }) { Icon(HripsIcons.More, "Инструменты", Modifier.size(24.dp)) }
                 }
                 } },

@@ -122,12 +122,27 @@ internal fun SiteBarTheme(tab: Tab, glass: Boolean, content: @Composable () -> U
     }
 }
 
+/** Лист читалки. Те же цвета, что --bg в assets/reader/content.js. [dark] решает только для темы «Как в системе». */
+internal fun readerPaper(theme: String, dark: Boolean): Color = when (theme) {
+    "light" -> ReaderLight
+    "sepia" -> ReaderSepia
+    "dark" -> ReaderDark
+    else -> if (dark) ReaderDark else ReaderLight
+}
+
+/**
+ * Цвет страницы у верхнего или нижнего края. Открытая читалка закрывает сайт целиком, поэтому цвет берётся от неё,
+ * а цвет сайта ждёт под ней и возвращается сразу после выхода.
+ */
+internal fun pageColor(tab: Tab, top: Boolean, dark: Boolean): Color? =
+    if (tab.readerActive) readerPaper(tab.readerPrefs.theme, dark) else (if (top) null else tab.bottomColor) ?: tab.themeColor
+
 /** While the next site loads the previous colour stays, otherwise the bar would blink with the browser theme. */
 @Composable
 private fun barSite(tab: Tab, top: Boolean = false): Color? {
     val last = remember(tab.id) { arrayOfNulls<Color>(1) }
     val own = !tab.home && !tab.errorPage && !tab.isPrivate
-    val now = if (own) (if (top) null else tab.bottomColor) ?: tab.themeColor else null
+    val now = if (own) pageColor(tab, top, isAppDark()) else null
     if (now != null || !own || !tab.loading) last[0] = now
     return last[0]
 }
@@ -140,9 +155,9 @@ internal fun siteIsLight(site: Color, glass: Boolean, top: Boolean): Boolean = w
 }
 
 /** Is the opened search of [tab] light? Null: as the browser theme. For the system bar icons, outside composition. */
-internal fun siteSearchLight(tab: Tab, glass: Boolean, top: Boolean): Boolean? {
+internal fun siteSearchLight(tab: Tab, glass: Boolean, top: Boolean, dark: Boolean): Boolean? {
     if (tab.home || tab.errorPage || tab.isPrivate) return null
-    val site = (if (top) null else tab.bottomColor) ?: tab.themeColor ?: return null
+    val site = pageColor(tab, top, dark) ?: return null
     return siteIsLight(site, glass, top)
 }
 

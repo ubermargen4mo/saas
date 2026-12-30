@@ -96,7 +96,7 @@ internal fun AboutHero(app: HripsApp, version: String, gecko: String) {
     }
     Spacer(Modifier.height(12.dp))
     Group(
-        { s -> PanelItem("Движок", shape = s, subtitle = engine, icon = HripsIcons.Layers) },
+        { s -> PanelItem("Движок", shape = s, subtitle = engine, icon = HripsIcons.Chip) },
         { s -> PanelItem("Блокировка рекламы", shape = s, subtitle = adBlock, icon = HripsIcons.Block) },
         { s -> PanelItem("Android", shape = s, subtitle = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})", icon = HripsIcons.Android) },
     )

@@ -212,7 +212,8 @@ Release-сборка идёт через R8 (`app/proguard-rules.pro`), baseline
 продолжится само), `DONE, FAILED, CANCELLED`. Сеть отслеживает `registerDefaultNetworkCallback`, зависшее соединение закрывает
 watchdog (30 с без данных). Список без приватных загрузок хранится в `files/downloads.json`. Нажатие на уведомление шлёт
 `Downloads.ACTION_OPEN_PAGE` в `MainActivity`, `BrowserScreen` открывает страницу загрузок.
+Виды файлов в `FileKinds.kt`: новый вид это строка в `FileKind`, расширения в `byExtension`, при необходимости тип в `byMime` и значок в `kindIcon`.
 
 ## Страницы
 История, закладки, загрузки, разрешения сайтов, расширения и настройки: полноэкранные страницы через `RevealHost`.
-Общий каркас списков: `ListPage` в `LibraryPages.kt` (большой заголовок, центр до 720dp, сегментированные карточки).
+Общий каркас списков: `ListPage` в `LibraryPages.kt` (большой заголовок, центр до 720dp, сегментированные карточки). Дни истории и загрузок: на планшете сбоку (`DaysPane`), на телефоне в шторке (`HistoryDaysSheet.kt`).

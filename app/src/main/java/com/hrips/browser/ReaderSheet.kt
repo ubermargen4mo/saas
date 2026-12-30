@@ -46,9 +46,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-private val ThemeLight = Color(0xFFFFFFFF)
-private val ThemeSepia = Color(0xFFF4ECD8)
-private val ThemeDark = Color(0xFF16161A)
+internal val ReaderLight = Color(0xFFFFFFFF)
+internal val ReaderSepia = Color(0xFFF4ECD8)
+internal val ReaderDark = Color(0xFF16161A)
 
 @Composable
 internal fun ReaderSheet(
@@ -91,17 +91,17 @@ internal fun ReaderSheet(
             Row(Modifier.fillMaxWidth()) {
                 ThemeDot(
                     "Как в системе", prefs.theme == "auto",
-                    Brush.linearGradient(0f to ThemeLight, 0.5f to ThemeLight, 0.5f to ThemeDark, 1f to ThemeDark),
+                    Brush.linearGradient(0f to ReaderLight, 0.5f to ReaderLight, 0.5f to ReaderDark, 1f to ReaderDark),
                     cs.primary,
                     Modifier.weight(1f),
                 ) { tab.setReaderLook(theme = "auto") }
-                ThemeDot("Светлая", prefs.theme == "light", Brush.linearGradient(listOf(ThemeLight, ThemeLight)), Color(0xFF1D1D1F), Modifier.weight(1f)) {
+                ThemeDot("Светлая", prefs.theme == "light", Brush.linearGradient(listOf(ReaderLight, ReaderLight)), Color(0xFF1D1D1F), Modifier.weight(1f)) {
                     tab.setReaderLook(theme = "light")
                 }
-                ThemeDot("Сепия", prefs.theme == "sepia", Brush.linearGradient(listOf(ThemeSepia, ThemeSepia)), Color(0xFF433422), Modifier.weight(1f)) {
+                ThemeDot("Сепия", prefs.theme == "sepia", Brush.linearGradient(listOf(ReaderSepia, ReaderSepia)), Color(0xFF433422), Modifier.weight(1f)) {
                     tab.setReaderLook(theme = "sepia")
                 }
-                ThemeDot("Тёмная", prefs.theme == "dark", Brush.linearGradient(listOf(ThemeDark, ThemeDark)), Color.White, Modifier.weight(1f)) {
+                ThemeDot("Тёмная", prefs.theme == "dark", Brush.linearGradient(listOf(ReaderDark, ReaderDark)), Color.White, Modifier.weight(1f)) {
                     tab.setReaderLook(theme = "dark")
                 }
             }

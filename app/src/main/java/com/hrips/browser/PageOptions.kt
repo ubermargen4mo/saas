@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
@@ -36,6 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -146,6 +150,9 @@ internal fun PageOptionsMenu(
                 HripsIcons.Translate, if (back) "Показать оригинал" else "Перевести страницу", on = back,
             ) { PageActions.translate(tab, browser) })
         }
+        if (hasSite) {
+            add(item(HripsIcons.Reader, if (tab.readerActive) "Выйти из режима чтения" else "Режим чтения") { tab.toggleReader() })
+        }
     }
     val soundGroup = if (!tab.soundShown) emptyList() else listOf(
         item(if (tab.muted) HripsIcons.Volume else HripsIcons.VolumeOff, soundLabel(tab)) { tab.toggleMuted() },
@@ -194,12 +201,6 @@ internal fun PageOptionsMenu(
                             "Безопасность соединения", round,
                             tint = if (warn) cs.error else cs.onSurface,
                         ) { close(onSecurity) }
-                    }
-                }
-                if (hasSite) {
-                    Spacer(Modifier.height(8.dp))
-                    PrimaryAction(HripsIcons.Reader, if (tab.readerActive) "Выйти из режима чтения" else "Режим чтения") {
-                        close { tab.toggleReader() }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -349,6 +350,8 @@ internal fun TextSizeBar(percent: Int, onChange: (Int) -> Unit, modifier: Modifi
     val current by rememberUpdatedState(index)
     fun stepAt(x: Float) = ((x / widthPx).coerceIn(0f, 1f) * steps.lastIndex).roundToInt()
     val label = "${steps[index]}%"
+    val fill = cs.primary.copy(alpha = 0.32f)
+    val level = animateFloatAsState(index.toFloat() / steps.lastIndex, MaterialTheme.motionScheme.fastEffectsSpec<Float>(), label = "textSizeFill")
     val labelStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
     val content: @Composable () -> Unit = {
         val color = cs.onSurface
@@ -367,6 +370,11 @@ internal fun TextSizeBar(percent: Int, onChange: (Int) -> Unit, modifier: Modifi
         modifier
             .clip(CircleShape)
             .background(menuTint(cs))
+            .drawBehind {
+                // Самый мелкий размер это кружок под левой «A», самый крупный вся полоска.
+                val w = size.height + (size.width - size.height) * level.value
+                drawRoundRect(fill, size = Size(w, size.height), cornerRadius = CornerRadius(size.height / 2))
+            }
             .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
             .pointerInput(Unit) {
                 val edge = 40.dp.toPx()

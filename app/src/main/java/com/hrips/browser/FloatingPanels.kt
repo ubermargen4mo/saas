@@ -28,7 +28,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -164,21 +163,6 @@ internal fun MenuIsland(modifier: Modifier = Modifier, content: @Composable Colu
         modifier.fillMaxWidth().clip(IslandShape).background(menuTint(MaterialTheme.colorScheme)),
         content = content,
     )
-}
-
-@Composable
-internal fun PrimaryAction(icon: ImageVector, label: String, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().clip(CircleShape).background(cs.primary)
-            .clickable(role = Role.Button, onClick = onClick).heightIn(min = 50.dp)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-    ) {
-        Icon(icon, null, Modifier.size(21.dp), tint = cs.onPrimary)
-        Text(label, color = cs.onPrimary, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
-    }
 }
 
 @Composable

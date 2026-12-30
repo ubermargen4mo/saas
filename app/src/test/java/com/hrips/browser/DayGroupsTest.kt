@@ -36,6 +36,17 @@ class DayGroupsTest {
         assertEquals(25 * 3_600_000L, daySpan(autumn).let { it.end - it.start })
     }
 
+    /** Долгая загрузка начата раньше, а закончена позже: день не должен повториться, иначе ключи списка совпадут. */
+    @Test fun `downloads are grouped by the day they finished`() {
+        fun at(day: Int, hour: Int) = Calendar.getInstance().apply { clear(); set(2026, Calendar.DECEMBER, day, hour, 0) }.timeInMillis
+        val times = listOf(at(30, 9), at(29, 12), 0L, at(30, 11), at(29, 20))
+        assertEquals(
+            listOf(at(30, 0) to listOf(at(30, 11), at(30, 9)), at(29, 0) to listOf(at(29, 20), at(29, 12)), null to listOf(0L)),
+            downloadDays(times) { it },
+        )
+        assertEquals(emptyList<Pair<Long?, List<Long>>>(), downloadDays(emptyList<Long>()) { it })
+    }
+
     @Test fun `empty history has no groups`() {
         assertEquals(emptyList<Pair<Long, List<Long>>>(), groupByDay(emptyList<Long>()) { it })
     }

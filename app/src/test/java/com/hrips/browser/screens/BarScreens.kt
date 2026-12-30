@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performTextInput
 import com.hrips.browser.GlassStyle
+import com.hrips.browser.ReaderPrefs
 import com.hrips.browser.TABS_STYLE_CLASSIC
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -101,6 +102,41 @@ abstract class BarScreens(device: String, private val wide: Boolean) : Tour(devi
         compose.onNode(hasSetTextAction()).performTextInput("андроид")
         shot("bar_06b_find")
     }
+
+    private fun reader(theme: String) = compose.runOnIdle {
+        setState(browser.current, "readerPrefs", ReaderPrefs("serif", theme))
+        setState(browser.current, "readerActive", true)
+    }
+
+    /** Шапка и строка адреса цвета читалки, а не сайта под ней. После выхода цвет сайта возвращается. */
+    @Test fun b08_reader_colors() {
+        val blue = Color(0xFF1F6FEB)
+        start { site("https://ru.wikipedia.org/wiki/Android", blue) }
+        paint(blue)
+        shot("bar_08_site")
+        listOf("sepia" to Color(0xFFF4ECD8), "dark" to Color(0xFF16161A), "auto" to Color.White).forEach { (theme, sheet) ->
+            reader(theme)
+            paint(sheet)
+            shot("bar_08_reader_$theme")
+            if (wide) check(near(topPixel("bar_08_reader_$theme"), sheet)) { theme }
+        }
+        compose.runOnIdle { setState(browser.current, "readerActive", false) }
+        paint(blue)
+        shot("bar_08_site_again")
+        if (wide) check(near(topPixel("bar_08_site_again"), blue))
+    }
+
+    @Test fun b09_reader_glass() {
+        start(dark = true) { it.store.updateGlass(GlassStyle(enabled = true)); site("https://ru.wikipedia.org/wiki/Android", Color(0xFF1F6FEB)) }
+        reader("sepia")
+        paint(Color(0xFFF4ECD8))
+        shot("bar_09_reader_glass")
+    }
+
+    /** Точка у самого верха снимка планшета, на шапке. */
+    private fun topPixel(name: String): Color = android.graphics.BitmapFactory.decodeFile(file(name).path).let { Color(it.getPixel(it.width / 2, 2)) }
+
+    private fun near(a: Color, b: Color) = abs(a.red - b.red) < 0.02f && abs(a.green - b.green) < 0.02f && abs(a.blue - b.blue) < 0.02f
 
     @Test fun b07_find_classic() {
         if (!wide) return

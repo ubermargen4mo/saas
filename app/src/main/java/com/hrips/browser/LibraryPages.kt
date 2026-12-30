@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -188,9 +189,9 @@ private val SIDE_PANE_WIDTH = 280.dp
 private val PAGE_BAR_MAX_WIDTH = HripsLayout.PageMaxWidth + HripsLayout.PageGutter * 2
 private val WITH_SIDE_MAX_WIDTH = SIDE_PANE_WIDTH + HripsLayout.PageMaxWidth + HripsLayout.PageGutter * 3
 
-private fun startOfDay(time: Long): Long = daySpan(time).start
+internal fun startOfDay(time: Long): Long = daySpan(time).start
 
-private fun dayTitle(context: Context, day: Long, today: Long, short: Boolean = false): String {
+internal fun dayTitle(context: Context, day: Long, today: Long, short: Boolean = false): String {
     return when {
         day == today -> "Сегодня"
         today - day in 1..(DAY_MS + 3_600_000L) -> "Вчера"
@@ -232,7 +233,7 @@ private fun DayRow(title: String, count: Int, selected: Boolean, onClick: () -> 
 }
 
 @Composable
-private fun HistoryDays(
+internal fun DaysPane(
     groups: List<VisitDay>,
     total: Int,
     selected: Long?,
@@ -284,7 +285,8 @@ fun HistoryScreen(store: Store, onOpen: (String) -> Unit, onBack: () -> Unit) {
     val wide = isWideWindow()
     val listState = rememberLazyListState()
     var pickedDay by remember { mutableStateOf<Long?>(null) }
-    val selectedDay = pickedDay.takeIf { wide }
+    val selectedDay = pickedDay
+    var showDays by remember { mutableStateOf(false) }
     val end = remember(selectedDay) { selectedDay?.let { day -> Calendar.getInstance().run {
         timeInMillis = day
         add(Calendar.DAY_OF_YEAR, 1)
@@ -299,12 +301,12 @@ fun HistoryScreen(store: Store, onOpen: (String) -> Unit, onBack: () -> Unit) {
     val today = startOfDay(System.currentTimeMillis())
 
     LaunchedEffect(query, selectedDay) { listState.scrollToItem(0) }
-    LaunchedEffect(db, revision, query, wide, retry) {
+    LaunchedEffect(db, revision, query, retry) {
         try {
             if (query.isNotBlank()) delay(120)
             count = db.count()
-            days = if (wide) db.days(query) else emptyList()
-            if (wide && pickedDay != null && days.none { it.start == pickedDay }) pickedDay = null
+            days = db.days(query)
+            if (pickedDay != null && days.none { it.start == pickedDay }) pickedDay = null
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { AppLog.w("History", "Не удалось прочитать сводку истории", e) }
     }
@@ -344,14 +346,22 @@ fun HistoryScreen(store: Store, onOpen: (String) -> Unit, onBack: () -> Unit) {
         title = "История",
         onBack = onBack,
         actions = {
+            if (!wide && days.size > 1) {
+                IconButton(onClick = { showDays = true }) {
+                    Icon(HripsIcons.Calendar, "Выбрать день", tint = if (selectedDay != null) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                }
+            }
             if ((count ?: 0) > 0 || visits.isNotEmpty()) {
                 IconButton(onClick = { confirmClear = true }) { Icon(HripsIcons.Trash, "Очистить историю") }
             }
         },
-        side = if (wide && days.isNotEmpty()) ({ HistoryDays(days, days.sumOf { it.count }, selectedDay, today) { pickedDay = it } }) else null,
+        side = if (wide && days.isNotEmpty()) ({ DaysPane(days, days.sumOf { it.count }, selectedDay, today) { pickedDay = it } }) else null,
         listState = listState,
     ) {
         searchItem(count != 0 || query.isNotBlank(), "Поиск в истории", query, 4.dp) { query = it }
+        if (!wide && selectedDay != null) item(key = "picked") {
+            PickedDayPill(dayTitle(context, selectedDay, today, short = true), onOpen = { showDays = true }, onClear = { pickedDay = null }, Modifier.animateItem())
+        }
         if (failed) item(key = "error") {
             HripsTextButton(onClick = { retry++ }) { Text("Не удалось загрузить историю. Повторить") }
         } else if (loading && visits.isEmpty()) item(key = "loading") {
@@ -375,6 +385,10 @@ fun HistoryScreen(store: Store, onOpen: (String) -> Unit, onBack: () -> Unit) {
                     modifier = Modifier.animateItem())
             }
         }
+    }
+
+    if (showDays && !wide) {
+        DaysSheet("История по дням", days, selectedDay, today, { ruPlural(it, "страница", "страницы", "страниц") }, onSelect = { pickedDay = it }, onDismiss = { showDays = false })
     }
 
     if (confirmClear) {

@@ -93,6 +93,8 @@ abstract class Tour(private val device: String) {
         (f.get(target) as androidx.compose.runtime.MutableState<Any?>).value = value
     }
 
+    protected fun file(name: String) = File(out, "$device/$name.png")
+
     protected fun settle() {
         compose.mainClock.advanceTimeBy(1500)
         compose.waitForIdle()
@@ -101,7 +103,7 @@ abstract class Tour(private val device: String) {
     @OptIn(com.github.takahirom.roborazzi.ExperimentalRoborazziApi::class)
     protected fun shot(name: String) {
         settle()
-        val f = File(out, "$device/$name.png")
+        val f = file(name)
         f.parentFile?.mkdirs()
         captureScreenRoboImage(f.absolutePath)
         dumpTree(name)

@@ -93,42 +93,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
 
-enum class FileKind(val label: String) {
-    IMAGE("Изображения"), VIDEO("Видео"), AUDIO("Аудио"), PDF("PDF"),
-    APK("Приложения"), ARCHIVE("Архивы"), DOC("Документы"), OTHER("Другое"),
-}
-
-private val archiveExt = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "zst")
-private val apkExt = setOf("apk", "apks", "xapk", "aab")
-private val docExt = setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "odt", "ods", "odp", "csv", "md", "json", "xml", "html", "epub", "fb2")
-
-fun fileKind(name: String, mime: String): FileKind {
-    val ext = name.substringAfterLast('.', "").lowercase()
-    return when {
-        ext in apkExt || mime == "application/vnd.android.package-archive" -> FileKind.APK
-        mime.startsWith("image/") -> FileKind.IMAGE
-        mime.startsWith("video/") -> FileKind.VIDEO
-        mime.startsWith("audio/") -> FileKind.AUDIO
-        ext == "pdf" || mime == "application/pdf" -> FileKind.PDF
-        ext in archiveExt || mime == "application/zip" || mime.contains("compressed") -> FileKind.ARCHIVE
-        ext in docExt || mime.startsWith("text/") -> FileKind.DOC
-        else -> FileKind.OTHER
-    }
-}
-
-fun fileKind(d: DownloadItem) = fileKind(d.name, d.mime)
-
-fun kindIcon(kind: FileKind): ImageVector = when (kind) {
-    FileKind.IMAGE -> HripsIcons.Image
-    FileKind.VIDEO -> HripsIcons.Video
-    FileKind.AUDIO -> HripsIcons.Audio
-    FileKind.PDF -> HripsIcons.FilePdf
-    FileKind.APK -> HripsIcons.Android
-    FileKind.ARCHIVE -> HripsIcons.Archive
-    FileKind.DOC -> HripsIcons.FileDoc
-    FileKind.OTHER -> HripsIcons.File
-}
-
 @Composable
 fun KindBadge(kind: FileKind, size: Dp, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
@@ -431,6 +395,10 @@ private fun PromptPanel(p: PendingDownload, downloads: Downloads) {
     }
 }
 
+/** Сколько значок стоит на панели после последней загрузки. */
+private const val SLOT_LINGER_MS = 1500L
+
+/** [hold] держит значок, пока под ним открыто окошко. */
 @Composable
 fun AnimatedDownloadsSlot(
     downloads: Downloads,
@@ -440,13 +408,14 @@ fun AnimatedDownloadsSlot(
     centered: Boolean = false,
     barStyle: Boolean = false,
     icon: ImageVector = HripsIcons.Download,
+    hold: Boolean = false,
 ) {
     val fx = downloads.fx
     val live = downloads.items.any { downloads.isOngoing(it) } || fx.flight != null
     var show by remember { mutableStateOf(false) }
-    LaunchedEffect(live) {
-        if (live) show = true else {
-            delay(1500)
+    LaunchedEffect(live, hold) {
+        if (live || hold) show = true else {
+            delay(SLOT_LINGER_MS)
             show = false
         }
     }
