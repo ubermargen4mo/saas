@@ -1,0 +1,2988 @@
+diff --git a/CHANGES.md b/CHANGES.md
+index 60cf40c..d8a7be5 100644
+--- a/CHANGES.md
++++ b/CHANGES.md
+@@ -1,5 +1,22 @@
+ # Изменения
+ 
++## Не выпущено · Свои поисковики
++
++- «Настройки → Поиск»: в списке сначала только Яндекс, Google, Bing и DuckDuckGo. Любой можно удалить, удаление отменяется в уведомлении, последний остаётся всегда. Если основным был поиск, которого в начальном списке больше нет, он остаётся на месте.
++- «Готовые поиски»: YouTube, Rutube, Википедия, GitHub, Маркет, Ozon, Wildberries, Brave, Startpage по темам. Лист не закрывается, можно отметить несколько сразу. Удалённые базовые возвращаются отсюда же. Ecosia, Qwant, «Ответы Mail.ru», Хабр и Reddit больше не предлагаются.
++- «Свой поиск»: инструкция из четырёх шагов, поля стоят прямо в ней. Достаточно вставить адрес страницы с результатами, место для запроса находится само и выделяется в адресе. Можно и вручную, с %s. «Не получается?» объясняет два частых случая.
++- Меню выбора в строке поиска: список и переход «Настроить поиск».
++- Очистка истории поиска спрашивает подтверждение и в настройках, и в строке поиска.
++- Картинка ищется в том поиске, который выбран сейчас, а не в основном: и фото из галереи, и картинка по удержанию. На странице, открытой из результатов, берётся поиск, которым её нашли. Кнопка подписана местом поиска: «Яндекс», «Bing», «Lens». Если выбранный источник по фото не ищет, открывается Google Lens.
++
++## Не выпущено · SVG по удержанию, обои
++
++- Удержание картинки открывает SVG: превью, полный экран, увеличение без потери чёткости. Раньше было «Превью недоступно». Копирование и отправка передают SVG как PNG, сохраняется исходный файл.
++- Открываются и картинки, у которых нет своего адреса в сети: data: в любом виде и blob: (веб-версии мессенджеров). У них появились «Сохранить», «Копировать» и «Поделиться» вместо бесполезного адреса.
++- Если сайт отдаёт удержанную картинку только после входа, превью запрашивается ещё раз с cookies сайта.
++- Под картинкой с прозрачным фоном подложка: белая под тёмной, тёмная под светлой. Чёрный значок больше не пропадает на чёрном.
++- «Внешний вид → Обои»: варианта «Без обоев» больше нет, у кого он был выбран, видят «Зимний лес». Пустая плитка «Своё фото»: две подложки внахлёст со значком в цветах темы вместо градиента.
++
+ ## Не выпущено · Загрузки и история по дням
+ 
+ - Планшет: значок загрузок на панели открывает окошко под собой. В нём идущие загрузки с паузой и остановкой и последние файлы, до пяти строк; «Показать все загрузки» открывает прежнюю страницу.
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 9cd72cd..a07e6b6 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -101,6 +101,8 @@ dependencies {
+     implementation("androidx.exifinterface:exifinterface:1.4.2")
+     implementation("androidx.browser:browser:1.10.0")
+     implementation("com.google.zxing:core:3.5.4")
++    // SVG в превью картинки по удержанию: системный декодер этот формат не знает.
++    implementation("com.caverock:androidsvg-aar:1.4")
+     // Веб-push без Google: дистрибьютор UnifiedPush (ntfy, Sunup, NextPush), расшифровка RFC 8291 внутри библиотеки.
+     implementation("org.unifiedpush.android:connector:3.3.6")
+     // Встроенный дистрибьютор FCM: push через сервисы Google Play без Firebase-проекта и без сторонних приложений.
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+index 89f2e3d..aadffb3 100644
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -20,3 +20,5 @@
+     public static int d(...);
+     public static int i(...);
+ }
++
++-dontwarn com.caverock.androidsvg.**
+diff --git a/app/src/main/assets/picture/content.js b/app/src/main/assets/picture/content.js
+index c5ba122..8c97555 100644
+--- a/app/src/main/assets/picture/content.js
++++ b/app/src/main/assets/picture/content.js
+@@ -68,8 +68,49 @@
+     return found;
+   }
+ 
++  const MAX_INLINE = 11 * 1024 * 1024; // base64 adds a third, the app accepts 16M characters
++  function dataUrl(blob) {
++    return new Promise((resolve, reject) => {
++      const reader = new FileReader();
++      reader.onload = () => resolve(reader.result);
++      reader.onerror = reject;
++      reader.readAsDataURL(blob);
++    });
++  }
++
++  // A blob: picture (messengers, editors) has no address the app could load, so the page's own copy is read.
++  let inlineSrc = '';
++  async function inline(img) {
++    const current = img.currentSrc;
++    if (inlineSrc === current) return; // the hold timer and contextmenu both arrive for one hold
++    inlineSrc = current;
++    setTimeout(() => { inlineSrc = ''; }, 2000);
++    let data = '';
++    try {
++      const blob = await (await fetch(current)).blob();
++      if (blob.size <= MAX_INLINE && blob.type.startsWith('image/')) data = await dataUrl(blob);
++    } catch (_) { /* Revoked right after load, a common habit. */ }
++    if (!data) {
++      try {
++        const k = Math.min(1, 2560 / Math.max(img.naturalWidth, img.naturalHeight));
++        const canvas = document.createElement('canvas');
++        canvas.width = Math.max(1, Math.round(img.naturalWidth * k));
++        canvas.height = Math.max(1, Math.round(img.naturalHeight * k));
++        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
++        data = canvas.toDataURL('image/png');
++      } catch (_) { return; }
++    }
++    if (!data.startsWith('data:image/') || data.length >= 16000000 || location.href.length > 8192) return;
++    browser.runtime.sendNativeMessage(APP, {
++      kind: 'picture', page: location.href, src: current, current, data,
++      width: img.naturalWidth, height: img.naturalHeight, options: [],
++      link: http(img.closest('a[href]')?.href || ''),
++    }).catch(() => {});
++  }
++
+   function collect(img) {
+     if (!img.isConnected || !img.currentSrc) return;
++    if (img.currentSrc.startsWith('blob:')) { inline(img); return; }
+     const current = http(img.currentSrc);
+     if (!current) return;
+     const src = http(img.getAttribute('src'));
+diff --git a/app/src/main/assets/picture/manifest.json b/app/src/main/assets/picture/manifest.json
+index 6fe9767..27c2b3d 100644
+--- a/app/src/main/assets/picture/manifest.json
++++ b/app/src/main/assets/picture/manifest.json
+@@ -2,7 +2,7 @@
+   "manifest_version": 2,
+   "name": "Превью изображений Panda",
+   "description": "Передаёт браузеру доступные размеры удержанного изображения в активной вкладке.",
+-  "version": "1.1",
++  "version": "1.2",
+   "browser_specific_settings": {
+     "gecko": {
+       "id": "picture@hrips.app"
+diff --git a/app/src/main/java/com/hrips/browser/Browser.kt b/app/src/main/java/com/hrips/browser/Browser.kt
+index c452d3c..5d36d41 100644
+--- a/app/src/main/java/com/hrips/browser/Browser.kt
++++ b/app/src/main/java/com/hrips/browser/Browser.kt
+@@ -164,7 +164,7 @@ class Browser(
+     fun fetch(uri: String, referrer: String?, incognito: Boolean = false, onDone: (WebResponse?) -> Unit) =
+         engine.fetch(uri, referrer, incognito, onDone = onDone)
+ 
+-    internal fun fetchPreview(url: String, referrer: String? = null) = engine.fetchPreview(url, referrer)
++    internal fun fetchPreview(url: String, referrer: String? = null, anonymous: Boolean = true) = engine.fetchPreview(url, referrer, anonymous)
+ 
+     fun fetchRange(
+         uri: String,
+@@ -228,7 +228,7 @@ class Browser(
+     // Не конкурируем с загрузкой восстановленной страницы. Быстрый переход с «Домой» отменяет прогрев.
+     private val warmHome = Runnable {
+         if (tabManager.current?.home != true || !canWarm()) return@Runnable
+-        SearchEngines.current.template.toUri().host?.let(engine::warm)
++        engine.warm(templateHost(SearchEngines.current.template))
+         store.speedDial.take(3).forEach { it.url.toUri().host?.let(engine::warm) }
+     }
+ 
+diff --git a/app/src/main/java/com/hrips/browser/BrowserEngine.kt b/app/src/main/java/com/hrips/browser/BrowserEngine.kt
+index 3c4c3de..92b260a 100644
+--- a/app/src/main/java/com/hrips/browser/BrowserEngine.kt
++++ b/app/src/main/java/com/hrips/browser/BrowserEngine.kt
+@@ -44,11 +44,11 @@ class BrowserEngine(private val runtime: GeckoRuntime) {
+      * Without cookies, but with the page as referrer and following redirects: originals often sit behind a CDN
+      * redirect or refuse a request with no referrer (hotlink protection).
+      */
+-    internal fun fetchPreview(url: String, referrer: String? = null) = executor.fetch(
++    internal fun fetchPreview(url: String, referrer: String? = null, anonymous: Boolean = true) = executor.fetch(
+         WebRequest.Builder(url).header("Accept", "image/avif,image/webp,image/*;q=0.9,*/*;q=0.5").apply {
+             if (!referrer.isNullOrBlank()) referrer(referrer)
+         }.build(),
+-        GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS,
++        if (anonymous) GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS else GeckoWebExecutor.FETCH_FLAGS_NONE,
+     )
+ 
+     fun fetch(
+diff --git a/app/src/main/java/com/hrips/browser/BrowserScreen.kt b/app/src/main/java/com/hrips/browser/BrowserScreen.kt
+index 806559f..81d5462 100644
+--- a/app/src/main/java/com/hrips/browser/BrowserScreen.kt
++++ b/app/src/main/java/com/hrips/browser/BrowserScreen.kt
+@@ -114,6 +114,8 @@ fun BrowserScreen(browser: Browser) {
+     var showHistory by remember { mutableStateOf(false) }
+     var showBookmarks by remember { mutableStateOf(false) }
+     var showSettings by remember { mutableStateOf(false) }
++    // Из меню выбора поиска настройки открываются сразу на «Поиске».
++    var settingsStart by remember { mutableStateOf<SettingsPage?>(null) }
+     var showSitePerms by remember { mutableStateOf(false) }
+     var showPasswords by remember { mutableStateOf(false) }
+     var showDownloads by remember { mutableStateOf(false) }
+@@ -138,9 +140,6 @@ fun BrowserScreen(browser: Browser) {
+     var showQrScan by remember { mutableStateOf(false) }
+     val clipboard = remember { appContext.getSystemService(ClipboardManager::class.java) }
+     val imageRequest = remember { PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly) }
+-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+-        if (uri != null) ImageSearch.start(appContext, uri, SearchEngines.current, tab) { browser.tabs.contains(tab) }
+-    }
+     var findOpen by remember { mutableStateOf(false) }
+     var oneOff by remember { mutableStateOf<SearchEngine?>(null) }
+     val destination = browser.requestedDestination
+@@ -171,8 +170,21 @@ fun BrowserScreen(browser: Browser) {
+         showDownloads = destination == BrowserDestination.DOWNLOADS
+         browser.requestedDestination = null
+     }
+-    val parsed = remember(tab.url, tab.home) { if (tab.home) null else parseSearch(tab.url) }
+-    val shownEngine = parsed?.first ?: oneOff ?: SearchEngines.current
++    val parsed = remember(tab.url, tab.home, SearchEngines.all) { if (tab.home) null else parseSearch(tab.url) }
++    // Источник могли удалить или изменить в настройках, пока он был выбран здесь.
++    val picked = oneOff?.let { SearchEngines.byId(it.id) }
++    val shownEngine = parsed?.first ?: picked ?: SearchEngines.current
++    LaunchedEffect(tab, tab.home, parsed) {
++        if (tab.home) tab.searchedWith = null else parsed?.let { tab.searchedWith = it.first }
++    }
++    // Картинка ищется там, где выбран поиск сейчас, а не в основном: в адресе, меню выбора или в поиске,
++    // из которого открыта эта страница.
++    fun imageEngine(): SearchEngine = parsed?.first ?: picked
++        ?: generateSequence(tab) { browser.openerOf(it) }.take(8).firstNotNullOfOrNull { t -> t.searchedWith?.let { SearchEngines.byId(it.id) } }
++        ?: SearchEngines.current
++    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
++        if (uri != null) ImageSearch.start(appContext, uri, imageEngine(), tab) { browser.tabs.contains(tab) }
++    }
+     val pickEngine: (SearchEngine) -> Unit = { e ->
+         if (parsed != null) tab.load(parsed.second, e) else oneOff = e
+     }
+@@ -489,7 +501,10 @@ fun BrowserScreen(browser: Browser) {
+         }
+     }
+ 
+-    CompositionLocalProvider(LocalOrigins provides origins) {
++    CompositionLocalProvider(
++        LocalOrigins provides origins,
++        LocalEngineSettings provides { showSearch = false; settingsStart = SettingsPage.SEARCH; showSettings = true },
++    ) {
+     val sideInsets = rememberStableInsets(
+         WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal),
+         "боковые",
+@@ -644,7 +659,7 @@ fun BrowserScreen(browser: Browser) {
+                                     ToolbarPin.BOOKMARKS -> showBookmarks = true
+                                     ToolbarPin.HISTORY -> showHistory = true
+                                     ToolbarPin.FIND -> findOpen = true
+-                                    ToolbarPin.SETTINGS -> showSettings = true
++                                    ToolbarPin.SETTINGS -> { settingsStart = null; showSettings = true }
+                                 }
+                             },
+                         ) { Icon(pin.icon(), pin.title, ic) }
+@@ -712,7 +727,7 @@ fun BrowserScreen(browser: Browser) {
+                         it.incognito = tab.isPrivate
+                         it.coveredTop = covered()
+                         it.onSearchText = { text ->
+-                            browser.newTab(SearchEngines.current.template + Uri.encode(text), incognito = tab.isPrivate)
++                            browser.newTab(SearchEngines.current.searchUrl(text), incognito = tab.isPrivate)
+                         }
+                         it.pullEnabled = !fs
+                         it.onPull = { px -> pullPx = px }
+@@ -856,6 +871,7 @@ fun BrowserScreen(browser: Browser) {
+             onBack = { showSettings = false },
+             onSitePermissions = { showSitePerms = true },
+             onPasswords = { showPasswords = true },
++            start = settingsStart,
+         )
+     }
+     RevealHost(visible = showTabs, group = "tabs", startColor = MaterialTheme.colorScheme.surfaceContainer, onDismiss = {
+@@ -883,6 +899,7 @@ fun BrowserScreen(browser: Browser) {
+             onSharePage = { showSearch = false; shareAddress() },
+             initial = if (tab.home) "" else parsed?.second ?: tab.url,
+             initialEngine = shownEngine,
++            onPickEngine = { if (parsed == null) oneOff = it },
+             onSubmit = { text, engine ->
+                 if (isSearch(text) && !tab.isPrivate) store.addSearch(text)
+                 tab.load(text, engine)
+@@ -924,7 +941,7 @@ fun BrowserScreen(browser: Browser) {
+             tab = tab,
+             onLibrary = { page -> if (page == 0) showBookmarks = true else showHistory = true },
+             onDownloads = { showDownloads = true },
+-            onSettings = { showSettings = true },
++            onSettings = { settingsStart = null; showSettings = true },
+             onScanQr = { showQrScan = true },
+             onFullscreen = { immersive = true },
+             onTabs = { requestTabs() },
+@@ -976,7 +993,7 @@ fun BrowserScreen(browser: Browser) {
+ 
+     browser.contextMenu?.let { info ->
+         if (info.tabId == null || (info.tabId == tab.id && info.document == tab.url)) {
+-            key(info) { ContextMenuSheet(info, browser) { browser.contextMenu = null } }
++            key(info) { ContextMenuSheet(info, browser, imageEngine()) { browser.contextMenu = null } }
+         } else {
+             LaunchedEffect(info) { if (browser.contextMenu === info) browser.contextMenu = null }
+         }
+diff --git a/app/src/main/java/com/hrips/browser/ContextMenu.kt b/app/src/main/java/com/hrips/browser/ContextMenu.kt
+index 4f1d695..8b72190 100644
+--- a/app/src/main/java/com/hrips/browser/ContextMenu.kt
++++ b/app/src/main/java/com/hrips/browser/ContextMenu.kt
+@@ -44,6 +44,7 @@ import androidx.compose.ui.geometry.Size
+ import androidx.compose.ui.graphics.Brush
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.TransformOrigin
++import androidx.compose.ui.graphics.asAndroidBitmap
+ import androidx.compose.ui.graphics.drawscope.translate
+ import androidx.compose.ui.graphics.vector.ImageVector
+ import androidx.compose.ui.platform.LocalContext
+@@ -55,6 +56,7 @@ import androidx.core.content.FileProvider
+ import androidx.core.net.toUri
+ import java.io.File
+ import org.mozilla.geckoview.GeckoSession.ContentDelegate.ContextElement
++import org.mozilla.geckoview.WebResponse
+ 
+ class ContextInfo(
+     val linkUri: String?,
+@@ -79,7 +81,7 @@ private fun isHttp(u: String) = u.startsWith("http://", ignoreCase = true) || u.
+  * finds the picture under the finger; when it does, the menu opens as for a linked image.
+  */
+ @Composable
+-fun ContextMenuSheet(info: ContextInfo, browser: Browser, onDismiss: () -> Unit) {
++fun ContextMenuSheet(info: ContextInfo, browser: Browser, engine: SearchEngine = SearchEngines.current, onDismiss: () -> Unit) {
+     val link = info.linkUri?.takeIf { it.isNotBlank() }
+     val lookup = link != null && info.srcUri.isNullOrBlank() && info.type == ContextElement.TYPE_NONE && !browser.current.isPrivate
+     val resolved by produceState<ContextInfo?>(if (lookup) null else info, info) {
+@@ -90,12 +92,12 @@ fun ContextMenuSheet(info: ContextInfo, browser: Browser, onDismiss: () -> Unit)
+             ContextInfo(link, hint.current, ContextElement.TYPE_IMAGE, info.title, info.altText, info.baseUri, info.tabId, info.document)
+         } else info
+     }
+-    resolved?.let { ContextMenuContent(it, browser, onDismiss) }
++    resolved?.let { ContextMenuContent(it, browser, engine, onDismiss) }
+ }
+ 
+ @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+ @Composable
+-private fun ContextMenuContent(info: ContextInfo, browser: Browser, onDismiss: () -> Unit) {
++private fun ContextMenuContent(info: ContextInfo, browser: Browser, engine: SearchEngine, onDismiss: () -> Unit) {
+     val ctx = LocalContext.current
+     val cs = MaterialTheme.colorScheme
+     val link = info.linkUri?.takeIf { it.isNotBlank() }
+@@ -149,14 +151,12 @@ private fun ContextMenuContent(info: ContextInfo, browser: Browser, onDismiss: (
+     val mediaSet = media?.let { m ->
+         when {
+             isImage && mediaHttp -> {
+-                val engine = ImageSearch.effectiveEngine(SearchEngines.current)
+-                val lens = if (engine.host == "www.google.com") "Lens" else "Найти"
+                 ActSet(
+                     quick = listOf(
+                         MenuEntry(HripsIcons.Download, "Сохранить") { browser.saveUrl(best ?: m, info.baseUri, priv) },
+                         MenuEntry(HripsIcons.Copy, "Копировать") { copyImage(ctx.applicationContext, browser, best ?: m, info.baseUri) },
+                         MenuEntry(HripsIcons.Share, "Поделиться") { shareImage(ctx.applicationContext, browser, best ?: m, info.baseUri) },
+-                        MenuEntry(HripsIcons.ImageSearch, lens) { browser.newTab(ImageSearch.byUrl(SearchEngines.current, best ?: m), incognito = priv) },
++                        MenuEntry(HripsIcons.ImageSearch, ImageSearch.label(engine)) { browser.newTab(ImageSearch.byUrl(engine, best ?: m), incognito = priv) },
+                     ),
+                     more = listOf(
+                         MenuEntry(HripsIcons.OpenTab, "Открыть в новой вкладке") { browser.newTab(best ?: m, incognito = priv) },
+@@ -173,6 +173,17 @@ private fun ContextMenuContent(info: ContextInfo, browser: Browser, onDismiss: (
+                 ),
+                 more = emptyList(),
+             )
++            // Картинка лежит в самой странице: действия с файлом, адрес никому не пригодится.
++            isImage && ready?.inline != null -> ready.inline.let { file ->
++                ActSet(
++                    quick = listOf(
++                        MenuEntry(HripsIcons.Download, "Сохранить") { saveInline(browser, file, priv) },
++                        MenuEntry(HripsIcons.Copy, "Копировать") { copyInline(ctx.applicationContext, file) },
++                        MenuEntry(HripsIcons.Share, "Поделиться") { shareInline(ctx.applicationContext, file) },
++                    ),
++                    more = emptyList(),
++                )
++            }
+             else -> ActSet(
+                 quick = listOf(
+                     MenuEntry(HripsIcons.Link, "Адрес") { copy(m, "Адрес скопирован") },
+@@ -253,7 +264,12 @@ private fun ContextMenuContent(info: ContextInfo, browser: Browser, onDismiss: (
+         val viewerActions = if (mediaHttp && media != null) listOf(
+             ViewerAction(HripsIcons.Download, "Сохранить") { browser.saveUrl(best ?: media, info.baseUri, priv) },
+             ViewerAction(HripsIcons.Share, "Поделиться") { shareImage(ctx.applicationContext, browser, best ?: media, info.baseUri) },
+-        ) else emptyList()
++        ) else ready?.inline?.let { file ->
++            listOf(
++                ViewerAction(HripsIcons.Download, "Сохранить") { saveInline(browser, file, priv) },
++                ViewerAction(HripsIcons.Share, "Поделиться") { shareInline(ctx.applicationContext, file) },
++            )
++        }.orEmpty()
+         PictureWindow(preview, label, onDismiss, viewerActions, actions)
+     } else {
+         FloatingWindow(onDismiss) {
+@@ -374,21 +390,78 @@ private fun decodeSampled(data: ByteArray, bounds: BitmapFactory.Options, maxSid
+     return BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
+ }
+ 
++private const val COPY_FAILED = "Не удалось скопировать изображение"
++private const val SHARE_FAILED = "Не удалось поделиться изображением"
++private const val APP_BUSY = "Приложение занято. Повторите через пару секунд"
++
++private fun putImage(app: Context, uri: android.net.Uri) {
++    app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newUri(app.contentResolver, "image", uri))
++    Notices.show("Изображение скопировано")
++}
++
+ private fun copyImage(app: Context, browser: Browser, url: String, referrer: String?) =
+-    withImageFile(app, browser, url, referrer, "Не удалось скопировать изображение") { uri, _ ->
+-        app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newUri(app.contentResolver, "image", uri))
+-        Notices.show("Изображение скопировано")
+-    }
++    withImageFile(app, browser, url, referrer, COPY_FAILED) { uri, _ -> putImage(app, uri) }
++
++private fun copyInline(app: Context, file: InlinePicture.Data) = withInlineFile(app, file, COPY_FAILED) { uri, _ -> putImage(app, uri) }
++
++private fun shareInline(app: Context, file: InlinePicture.Data) = withInlineFile(app, file, SHARE_FAILED) { uri, mime -> sendImage(app, uri, mime) }
++
++private fun saveInline(browser: Browser, file: InlinePicture.Data, priv: Boolean) {
++    val name = "image_${System.currentTimeMillis()}.${InlinePicture.extension(file.mime)}"
++    browser.downloads.request(
++        WebResponse.Builder("data:").statusCode(200)
++            .header("Content-Type", file.mime)
++            .header("Content-Length", file.bytes.size.toString())
++            .header("Content-Disposition", "attachment; filename=\"$name\"")
++            .body(file.bytes.inputStream()).build(),
++        priv,
++    )
++}
+ 
+ /** Shares the picture itself, not its address, so it lands in a chat or gallery as a photo. */
+ private fun shareImage(app: Context, browser: Browser, url: String, referrer: String?) =
+-    withImageFile(app, browser, url, referrer, "Не удалось поделиться изображением") { uri, mime ->
+-        val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+-        runCatching {
+-            app.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+-        }.onFailure { Notices.show("Не удалось поделиться изображением") }
++    withImageFile(app, browser, url, referrer, SHARE_FAILED) { uri, mime -> sendImage(app, uri, mime) }
++
++private fun sendImage(app: Context, uri: android.net.Uri, mime: String) {
++    val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
++        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
++    runCatching {
++        app.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
++    }.onFailure { Notices.show(SHARE_FAILED) }
++}
++
++private fun withInlineFile(app: Context, file: InlinePicture.Data, failed: String, onFile: (android.net.Uri, String) -> Unit) {
++    val queued = AppExecutors.tryExecute {
++        try {
++            exportImage(app, file.bytes, onFile)
++        } catch (_: Exception) {
++            Notices.show(failed)
++        }
+     }
++    if (!queued) Notices.show(APP_BUSY)
++}
++
++/** Кладёт картинку в файл, понятный другим приложениям: jpg, png и gif как есть, остальное (webp, avif, svg) в PNG. */
++internal fun exportImage(app: Context, data: ByteArray, onFile: (android.net.Uri, String) -> Unit) {
++    val svg = if (SvgPicture.matches(data)) SvgPicture.decode("", data, 2048).bitmap.asAndroidBitmap() else null
++    val bounds = if (svg == null) boundsOf(data) ?: error("image too large") else null
++    val (ext, mime) = when (bounds?.outMimeType) {
++        "image/jpeg" -> "jpg" to "image/jpeg"
++        "image/gif" -> "gif" to "image/gif"
++        else -> "png" to "image/png"
++    }
++    val dir = File(app.cacheDir, "copied").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
++    val file = File(dir, "image_${System.currentTimeMillis()}.$ext")
++    if (bounds != null && bounds.outMimeType in setOf("image/jpeg", "image/png", "image/gif")) {
++        file.writeBytes(data)
++    } else {
++        val bmp = svg ?: decodeSampled(data, bounds!!, 4096) ?: error("not an image")
++        file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
++        bmp.recycle()
++    }
++    val uri = FileProvider.getUriForFile(app, app.packageName + ".files", file)
++    MainThread.handler.post { onFile(uri, mime) }
++}
+ 
+ private fun withImageFile(app: Context, browser: Browser, url: String, referrer: String?, failed: String, onFile: (android.net.Uri, String) -> Unit) {
+     browser.fetch(url, referrer, browser.current.isPrivate) { resp ->
+@@ -401,30 +474,14 @@ private fun withImageFile(app: Context, browser: Browser, url: String, referrer:
+         val queued = AppExecutors.tryExecute {
+             try {
+                 val data = body.use { it.readBounded(25_000_001).also { bytes -> require(bytes.size <= 25_000_000) } }
+-                val bounds = boundsOf(data) ?: error("image too large")
+-                val (ext, mime) = when (bounds.outMimeType) {
+-                    "image/jpeg" -> "jpg" to "image/jpeg"
+-                    "image/gif" -> "gif" to "image/gif"
+-                    else -> "png" to "image/png"
+-                }
+-                val dir = File(app.cacheDir, "copied").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+-                val file = File(dir, "image_${System.currentTimeMillis()}.$ext")
+-                if (bounds.outMimeType in setOf("image/jpeg", "image/png", "image/gif")) {
+-                    file.writeBytes(data)
+-                } else {
+-                    val bmp = decodeSampled(data, bounds, 4096) ?: error("not an image")
+-                    file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+-                    bmp.recycle()
+-                }
+-                val uri = FileProvider.getUriForFile(app, app.packageName + ".files", file)
+-                MainThread.handler.post { onFile(uri, mime) }
++                exportImage(app, data, onFile)
+             } catch (_: Exception) {
+                 Notices.show(failed)
+             }
+         }
+         if (!queued) {
+             runCatching { body.close() }
+-            Notices.show("Приложение занято. Повторите через пару секунд")
++            Notices.show(APP_BUSY)
+         }
+     }
+ }
+diff --git a/app/src/main/java/com/hrips/browser/ImageSearch.kt b/app/src/main/java/com/hrips/browser/ImageSearch.kt
+index 4a2739d..313efb8 100644
+--- a/app/src/main/java/com/hrips/browser/ImageSearch.kt
++++ b/app/src/main/java/com/hrips/browser/ImageSearch.kt
+@@ -45,7 +45,7 @@ object ImageSearch {
+     private class Prepared(val url: String? = null, val page: String? = null)
+ 
+     private fun prepare(engine: SearchEngine, jpeg: ByteArray): Prepared? =
+-        (if (engine.host == "ya.ru") yandexResultUrl(jpeg)?.let { Prepared(url = it) } else null)
++        (if (photoHost(engine) == "ya.ru") yandexResultUrl(jpeg)?.let { Prepared(url = it) } else null)
+             ?: Prepared(page = buildPage(targetFor(engine), jpeg))
+ 
+     @Volatile private var lastError: String = ""
+@@ -131,11 +131,11 @@ object ImageSearch {
+     }
+ 
+     fun effectiveEngine(engine: SearchEngine): SearchEngine =
+-        if (supports(engine)) engine else SearchEngines.all.first { it.host == google.host }
++        if (supports(engine)) engine else SearchEngines.google
+ 
+     fun byUrl(engine: SearchEngine, imageUrl: String): String {
+         val enc = Uri.encode(imageUrl)
+-        return when (effectiveEngine(engine).host) {
++        return when (photoHost(engine)) {
+             "ya.ru" -> "https://yandex.ru/images/search?rpt=imageview&url=$enc"
+             "www.bing.com" -> "https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:$enc"
+             else -> "https://lens.google.com/uploadbyurl?url=$enc"
+@@ -184,9 +184,23 @@ object ImageSearch {
+         }
+     }
+ 
+-    private fun supports(engine: SearchEngine) = targets.containsKey(engine.host)
++    fun supports(engine: SearchEngine) = photoHost(engine) != null
+ 
+-    private fun targetFor(engine: SearchEngine): Target = targets[engine.host] ?: google
++    /** Свой источник на Яндексе, Google или Bing (например, «Яндекс с фильтром») ищет по фото так же, как готовый. */
++    private fun photoHost(engine: SearchEngine): String? = when {
++        !engine.custom -> engine.host.takeIf(targets::containsKey)
++        else -> when (engine.host.lowercase().removePrefix("www.")) {
++            "yandex.ru", "ya.ru", "yandex.com", "yandex.kz", "yandex.by" -> "ya.ru"
++            "google.com", "google.ru" -> google.host
++            "bing.com" -> "www.bing.com"
++            else -> null
++        }
++    }
++
++    /** Подпись действия «найти эту картинку»: где она на самом деле будет искаться. */
++    internal fun label(engine: SearchEngine): String = if (effectiveEngine(engine) === SearchEngines.google) "Lens" else effectiveEngine(engine).name
++
++    private fun targetFor(engine: SearchEngine): Target = targets[photoHost(engine)] ?: google
+ 
+     private fun exifRotation(context: Context, uri: Uri): Float {
+         val orientation = context.contentResolver.openInputStream(uri)?.use {
+diff --git a/app/src/main/java/com/hrips/browser/IncomingIntents.kt b/app/src/main/java/com/hrips/browser/IncomingIntents.kt
+index 765d3e8..d748a05 100644
+--- a/app/src/main/java/com/hrips/browser/IncomingIntents.kt
++++ b/app/src/main/java/com/hrips/browser/IncomingIntents.kt
+@@ -39,7 +39,7 @@ object IncomingIntents {
+     private fun sharedText(intent: Intent, extra: String): String? =
+         intent.getCharSequenceExtra(extra)?.toString()?.trim().orEmpty().take(MAX_SHARED_TEXT).ifEmpty { null }
+ 
+-    private fun search(text: String) = SearchEngines.current.template + Uri.encode(text)
++    private fun search(text: String) = SearchEngines.current.searchUrl(text)
+ 
+     private fun send(intent: Intent): String? {
+         val text = sharedText(intent, Intent.EXTRA_TEXT) ?: return null
+diff --git a/app/src/main/java/com/hrips/browser/PageImages.kt b/app/src/main/java/com/hrips/browser/PageImages.kt
+index 616feb9..8c9f683 100644
+--- a/app/src/main/java/com/hrips/browser/PageImages.kt
++++ b/app/src/main/java/com/hrips/browser/PageImages.kt
+@@ -62,7 +62,7 @@ object PageImages {
+         if (scheme != "http" && scheme != "https") return false
+         val host = u.host ?: return false
+         if (u.userInfo != null) return false
+-        val searchHost = runCatching { SearchEngines.current.template.toUri().host }.getOrNull()
++        val searchHost = templateHost(SearchEngines.current.template).ifEmpty { null }
+         if (searchHost != null && host.equals(searchHost, ignoreCase = true) && !u.query.isNullOrEmpty()) return false
+         return true
+     }
+diff --git a/app/src/main/java/com/hrips/browser/PictureHints.kt b/app/src/main/java/com/hrips/browser/PictureHints.kt
+index a066b42..98271b4 100644
+--- a/app/src/main/java/com/hrips/browser/PictureHints.kt
++++ b/app/src/main/java/com/hrips/browser/PictureHints.kt
+@@ -24,20 +24,20 @@ internal object PictureHints {
+                 msg.optString("page"), msg.optString("current"), msg.optString("src"),
+                 maxOf(msg.optInt("width"), msg.optInt("height")).coerceAtLeast(0),
+                 List(minOf(arr.length(), 8)) { arr.optString(it) }, SystemClock.elapsedRealtime(),
+-                msg.optString("link"),
++                msg.optString("link"), msg.optString("data").takeIf { it.isNotEmpty() && it.length < InlinePicture.MAX_CHARS },
+             )
+             image.value = hint
+             MainThread.handler.postDelayed({ image.compareAndSet(hint, null) }, PictureHint.TTL)
+         }
+     }
+ 
+-    suspend fun take(session: GeckoSession, tabId: String, page: String, image: String, loading: Boolean): PictureHint? {
++    suspend fun take(session: GeckoSession, tabId: String, page: String, image: String, loading: Boolean, wait: Long = if (loading) 1_000L else 650L): PictureHint? {
+         val binding = sessions[session]?.takeIf { it.tabId == tabId } ?: return null
+         // Gecko and the WebExtension deliver independently. The menu need not wait to open.
+         // A pointer-down hint may precede currentSrc / the player's artwork on a loading page.
+         // Wait for one richer event there only. Never wait for page completion or poll the DOM.
+         var fallback: PictureHint? = null
+-        val hint = withTimeoutOrNull(if (loading) 1_000L else 650L) {
++        val hint = withTimeoutOrNull(wait) {
+             binding.image.first { next ->
+                 if (next?.matches(page, image, SystemClock.elapsedRealtime()) != true) return@first false
+                 fallback = next
+diff --git a/app/src/main/java/com/hrips/browser/PicturePreview.kt b/app/src/main/java/com/hrips/browser/PicturePreview.kt
+index 241053a..51ae693 100644
+--- a/app/src/main/java/com/hrips/browser/PicturePreview.kt
++++ b/app/src/main/java/com/hrips/browser/PicturePreview.kt
+@@ -5,7 +5,6 @@ import androidx.compose.ui.draw.drawBehind
+ import androidx.compose.animation.core.Animatable
+ import android.graphics.ImageDecoder
+ import android.os.SystemClock
+-import android.util.Base64
+ import androidx.activity.compose.BackHandler
+ import androidx.compose.animation.AnimatedVisibility
+ import androidx.compose.animation.core.Spring
+@@ -76,9 +75,18 @@ import kotlinx.coroutines.withTimeoutOrNull
+ internal sealed interface PicturePreview {
+     data object Loading : PicturePreview
+     data object Absent : PicturePreview
+-    class Ready(val url: String, val bitmap: ImageBitmap, val width: Int, val height: Int) : PicturePreview {
+-        val resolution = "$width × $height"
+-        val pixels get() = width.toLong() * height
++    /**
++     * [width]×[height] — размер из файла. [vector] — SVG: чётче любого растра. [backdrop] — цвет под прозрачным фоном.
++     * [inline] — сам файл, если он лежал в странице (data:, blob:) и по адресу его второй раз не скачать.
++     */
++    class Ready(
++        val url: String, val bitmap: ImageBitmap, val width: Int, val height: Int,
++        val vector: Boolean = false, val backdrop: Long? = null, val inline: InlinePicture.Data? = null,
++    ) : PicturePreview {
++        val resolution = if (vector) "SVG · $width × $height" else "$width × $height"
++        val pixels get() = if (vector) Long.MAX_VALUE else width.toLong() * height
++        /** Точек в длинной стороне, до которых есть смысл увеличивать. */
++        val detail get() = if (vector) maxOf(bitmap.width, bitmap.height) else maxOf(width, height)
+     }
+ }
+ 
+@@ -95,18 +103,17 @@ internal object PictureLoader {
+         val media = info.srcUri ?: return onUpdate(PicturePreview.Absent)
+         val target = edge.coerceIn(1024, PictureSource.MAX_EDGE)
+         if (media.startsWith("data:image/", ignoreCase = true)) {
+-            val decoded = withContext(Dispatchers.Default) {
+-                runCatching {
+-                    require(media.length < 16_000_000 && media.substringBefore(',').endsWith(";base64", true))
+-                    decode(media, Base64.decode(media.substringAfter(','), Base64.DEFAULT), PictureSource.MAX_EDGE)
+-                }.getOrNull()
+-            }
+-            return onUpdate(decoded ?: PicturePreview.Absent)
++            return onUpdate(decodeInline(media, media) ?: PicturePreview.Absent)
+         }
+         // Private tabs never fetch a speculative preview. No app-managed thumbnail cache.
+         if (tab.isPrivate) return onUpdate(PicturePreview.Absent)
+         val page = tab.url
+         val session = tab.sessionIfCreated ?: return onUpdate(PicturePreview.Absent)
++        if (media.startsWith("blob:", ignoreCase = true)) {
++            // Такой адрес живёт только внутри страницы: содержимое передаёт её скрипт.
++            val data = PictureHints.take(session, tab.id, page, media, loading = false, wait = 2_500L)?.data
++            return onUpdate(data?.let { decodeInline(media, it) } ?: PicturePreview.Absent)
++        }
+         val hint = PictureHints.take(session, tab.id, page, media, tab.loading)
+         val candidates = PictureSource.candidates(page, media, info.linkUri, hint, SystemClock.elapsedRealtime(), tab.isPrivate)
+         if (candidates.isEmpty()) return onUpdate(PicturePreview.Absent)
+@@ -120,12 +127,12 @@ internal object PictureLoader {
+                 onUpdate(photo)
+             }
+         }
+-        val read: suspend (String, Long) -> PicturePreview.Ready? = read@{ url, budget ->
+-            if (!active()) return@read null
++        suspend fun get(url: String, budget: Long, anonymous: Boolean): PicturePreview.Ready? {
++            if (!active()) return null
+             // Bound network stalls, not time spent decoding a valid large photo on a slow CPU.
+-            val bytes = withTimeoutOrNull(budget) { fetch(browser, url, page) } ?: return@read null
+-            if (!active()) return@read null
+-            withContext(Dispatchers.Default) {
++            val bytes = withTimeoutOrNull(budget) { fetch(browser, url, page, anonymous) } ?: return null
++            if (!active()) return null
++            return withContext(Dispatchers.Default) {
+                 try {
+                     decode(url, bytes, PictureSource.MAX_EDGE)
+                 } catch (_: Exception) {
+@@ -135,11 +142,13 @@ internal object PictureLoader {
+                 }
+             }
+         }
++        val read: suspend (String, Long) -> PicturePreview.Ready? = { url, budget -> get(url, budget, anonymous = true) }
+         coroutineScope {
+             val held = candidates.last()
+             val variants = candidates.dropLast(1)
+             // The held file is usually cached and small: show it at once while the originals download.
+-            launch { offer(read(held, 6_000L)) }
++            // Behind a sign-in it needs the cookies the page itself used; only this exact address ever gets them.
++            launch { offer(read(held, 6_000L) ?: get(held, 6_000L, anonymous = false)) }
+             if (variants.isNotEmpty()) {
+                 launch { choose(variants, target, hint?.naturalSide ?: 0, onBest = ::offer, read = read) }
+             }
+@@ -161,7 +170,7 @@ internal object PictureLoader {
+             if (previous != null) {
+                 val side = maxOf(previous.width, previous.height)
+                 val onlyOriginalLeft = index == candidates.lastIndex
+-                if (side >= target && side >= naturalSide) break
++                if (previous.vector || side >= target && side >= naturalSide) break
+                 if (onlyOriginalLeft && naturalSide > 0 && side > naturalSide) break
+             }
+             // Keep a viable larger image if another suggestion times out, is corrupt or is smaller.
+@@ -174,10 +183,21 @@ internal object PictureLoader {
+         return best ?: PicturePreview.Absent
+     }
+ 
+-    private suspend fun fetch(browser: Browser, url: String, referrer: String?): ByteArray? =
++    private suspend fun decodeInline(url: String, data: String): PicturePreview.Ready? = withContext(Dispatchers.Default) {
++        try {
++            InlinePicture.parse(data)?.let { file -> decode(url, file.bytes, PictureSource.MAX_EDGE, file) }
++        } catch (_: Exception) {
++            null
++        } catch (_: OutOfMemoryError) {
++            null
++        }
++    }
++
++    private suspend fun fetch(browser: Browser, url: String, referrer: String?, anonymous: Boolean): ByteArray? = withContext(Dispatchers.Main.immediate) {
++        // GeckoResult answers on the thread that asked, and only a thread with a looper may ask.
+         suspendCancellableCoroutine { continuation ->
+             val request = try {
+-                browser.fetchPreview(url, referrer)
++                browser.fetchPreview(url, referrer, anonymous)
+             } catch (_: Exception) {
+                 continuation.resume(null)
+                 return@suspendCancellableCoroutine
+@@ -199,7 +219,8 @@ internal object PictureLoader {
+                         body.use { input ->
+                             if (!continuation.isActive || response.statusCode !in 200..299) return@use null
+                             val type = response.headers["Content-Type"].orEmpty().lowercase()
+-                            if (type.startsWith("text/") || type.contains("json")) return@use null
++                            // A page instead of a picture. Other text types stay: servers often send SVG as text/plain or text/xml.
++                            if (type.startsWith("text/html") || type.contains("json")) return@use null
+                             val length = response.headers["Content-Length"]?.toLongOrNull()
+                             if (length != null && length > PictureSource.MAX_BYTES) return@use null
+                             response.setReadTimeoutMillis(5_000L)
+@@ -222,10 +243,14 @@ internal object PictureLoader {
+                 }
+             }, { continuation.resume(null) })
+         }
++    }
+ 
+     // ImageDecoder preserves EXIF orientation. A large file is downsampled during decode, not after it.
+-    internal fun decode(url: String, bytes: ByteArray, edge: Int): PicturePreview.Ready {
++    internal fun decode(url: String, bytes: ByteArray, edge: Int, inline: InlinePicture.Data? = null): PicturePreview.Ready {
+         require(bytes.size in 1..PictureSource.MAX_BYTES)
++        if (SvgPicture.matches(bytes)) return SvgPicture.decode(url, bytes, edge).let {
++            if (inline == null) it else PicturePreview.Ready(url, it.bitmap, it.width, it.height, true, it.backdrop, inline)
++        }
+         var width = 0
+         var height = 0
+         val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+@@ -234,7 +259,15 @@ internal object PictureLoader {
+             val (w, h) = PictureSource.decodeSize(width, height, minOf(edge, PictureSource.MAX_EDGE)) ?: error("Invalid preview dimensions")
+             decoder.setTargetSize(w, h)
+         }
+-        return PicturePreview.Ready(url, bitmap.asImageBitmap(), width, height)
++        val backdrop = if (bitmap.hasAlpha()) runCatching { PictureBackdrop.under(thumbnail(bytes)) }.getOrNull() else null
++        return PicturePreview.Ready(url, bitmap.asImageBitmap(), width, height, backdrop = backdrop, inline = inline)
++    }
++
++    /** The shown bitmap lives in GPU memory; its pixels are read from a small second copy. */
++    private fun thumbnail(bytes: ByteArray) = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
++        val (w, h) = PictureSource.fit(info.size.width, info.size.height, 256, 256) ?: error("Invalid preview dimensions")
++        decoder.setTargetSize(w, h)
++        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+     }
+ }
+ 
+@@ -376,13 +409,13 @@ private fun PictureArea(
+                 ) ?: return@BoxWithConstraints
+                 zoom.content = Size(w.toFloat(), h.toFloat())
+                 zoom.viewport = zoom.content
+-                zoom.maxScale = ZoomState.limit(maxOf(preview.width, preview.height), maxOf(w, h))
++                zoom.maxScale = ZoomState.limit(preview.detail, maxOf(w, h))
+                 val width = with(density) { w.toDp() }
+                 val height = with(density) { h.toDp() }
+                 Surface(
+                     modifier = Modifier.size(width, height),
+                     shape = RoundedCornerShape(minOf(26.dp, minOf(width, height) * 0.16f)),
+-                    color = MaterialTheme.colorScheme.surface,
++                    color = preview.backdrop?.let { Color(it) } ?: MaterialTheme.colorScheme.surface,
+                     shadowElevation = 14.dp,
+                 ) {
+                     Box(
+@@ -457,7 +490,7 @@ private fun FullPicture(preview: PicturePreview.Ready, description: String, acti
+         val (w, h) = PictureSource.contain(bitmap.width, bitmap.height, width, height, upscale = 4f) ?: return@BoxWithConstraints
+         zoom.content = Size(w.toFloat(), h.toFloat())
+         zoom.viewport = Size(width.toFloat(), height.toFloat())
+-        zoom.maxScale = ZoomState.limit(maxOf(preview.width, preview.height), maxOf(w, h))
++        zoom.maxScale = ZoomState.limit(preview.detail, maxOf(w, h))
+         Box(
+             Modifier.fillMaxSize()
+                 .pointerInput(zoom) {
+@@ -492,7 +525,8 @@ private fun FullPicture(preview: PicturePreview.Ready, description: String, acti
+                         scaleY = zoom.scale
+                         translationX = zoom.offset.x
+                         translationY = zoom.offset.y + shown()
+-                    },
++                    }
++                    .then(preview.backdrop?.let { Modifier.background(Color(it)) } ?: Modifier),
+                 contentScale = ContentScale.FillBounds,
+                 filterQuality = FilterQuality.High,
+             )
+diff --git a/app/src/main/java/com/hrips/browser/PictureSource.kt b/app/src/main/java/com/hrips/browser/PictureSource.kt
+index f2191d3..dea012c 100644
+--- a/app/src/main/java/com/hrips/browser/PictureSource.kt
++++ b/app/src/main/java/com/hrips/browser/PictureSource.kt
+@@ -13,6 +13,8 @@ internal data class PictureHint(
+     val receivedAt: Long,
+     /** The link around the picture, when there is one. Lets a link-only hold over an image grid find it. */
+     val link: String = "",
++    /** The file itself as a data: address, for a blob: picture that exists only inside the page. */
++    val data: String? = null,
+ ) {
+     fun matches(page: String, image: String, now: Long) = fresh(page, now) &&
+         image.isNotBlank() && (image == current || image == src)
+diff --git a/app/src/main/java/com/hrips/browser/QrScanner.kt b/app/src/main/java/com/hrips/browser/QrScanner.kt
+index dae017c..f4567a8 100644
+--- a/app/src/main/java/com/hrips/browser/QrScanner.kt
++++ b/app/src/main/java/com/hrips/browser/QrScanner.kt
+@@ -397,7 +397,7 @@ fun qrAsUrl(text: String): String? {
+     }
+ }
+ 
+-private fun searchUrl(text: String) = SearchEngines.current.template + Uri.encode(text.trim())
++private fun searchUrl(text: String) = SearchEngines.current.searchUrl(text.trim())
+ 
+ private fun hasCameraPermission(context: Context) =
+     ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+diff --git a/app/src/main/java/com/hrips/browser/Search.kt b/app/src/main/java/com/hrips/browser/Search.kt
+index d081814..acd9e73 100644
+--- a/app/src/main/java/com/hrips/browser/Search.kt
++++ b/app/src/main/java/com/hrips/browser/Search.kt
+@@ -5,36 +5,110 @@ import android.net.Uri
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.setValue
++import org.json.JSONArray
++import org.json.JSONObject
+ 
++/**
++ * Источник поиска. [template] - адрес с [QUERY_SLOT] на месте запроса.
++ * [id] готового источника совпадает с прежним сохранённым именем, поэтому выбор пользователя переживает обновление.
++ */
+ class SearchEngine(
+     val name: String,
+     val template: String,
+     val suggest: String,
+     val host: String,
+     val color: Long,
+-)
++    val id: String = name,
++    val custom: Boolean = false,
++) {
++    fun searchUrl(text: String): String = fillTemplate(template, Uri.encode(text))
++}
++
++private val LOGO_COLORS = longArrayOf(0xFF3F6FD8, 0xFF2E8B6F, 0xFFB4552D, 0xFF7A57C2, 0xFFB03A68, 0xFF4F7A28, 0xFF1F7F95, 0xFF8A6A1F)
++
++internal fun customEngine(id: String, name: String, template: String): SearchEngine {
++    val host = templateHost(template)
++    return SearchEngine(name, template, "", host, LOGO_COLORS[(host.hashCode() and Int.MAX_VALUE) % LOGO_COLORS.size], id, custom = true)
++}
+ 
+ object SearchEngines {
+-    val all = listOf(
+-        SearchEngine("Яндекс", "https://yandex.ru/search/?text=", "https://suggest.yandex.ru/suggest-ff.cgi?uil=ru&part=", "ya.ru", 0xFFFC3F1D),
+-        SearchEngine("Google", "https://www.google.com/search?q=", "https://suggestqueries.google.com/complete/search?client=firefox&q=", "www.google.com", 0xFF4285F4),
+-        SearchEngine("DuckDuckGo", "https://duckduckgo.com/?q=", "https://duckduckgo.com/ac/?type=list&q=", "duckduckgo.com", 0xFFDE5833),
+-        SearchEngine("Bing", "https://www.bing.com/search?q=", "https://api.bing.com/osjson.aspx?query=", "www.bing.com", 0xFF008373),
+-        SearchEngine("Ecosia", "https://www.ecosia.org/search?q=", "https://ac.ecosia.org/autocomplete?type=list&q=", "www.ecosia.org", 0xFF3F8F3B),
+-        SearchEngine("Qwant", "https://www.qwant.com/?q=", "https://api.qwant.com/api/suggest/?client=opensearch&q=", "www.qwant.com", 0xFF2B5BE0),
+-        SearchEngine("Startpage", "https://www.startpage.com/do/search?q=", "https://www.startpage.com/osuggestions?q=", "www.startpage.com", 0xFF4A5CE8),
+-        SearchEngine("Ответы Mail.ru", "https://otvet.mail.ru/search/", "", "otvet.mail.ru", 0xFF005FF9),
+-        SearchEngine("Википедия", "https://ru.wikipedia.org/w/index.php?search=", "https://ru.wikipedia.org/w/api.php?action=opensearch&limit=8&search=", "ru.wikipedia.org", 0xFF5F6368),
++    /** Стоят в списке с самого начала. */
++    val standard = listOf(
++        SearchEngine("Яндекс", "https://yandex.ru/search/?text=%s", "https://suggest.yandex.ru/suggest-ff.cgi?uil=ru&part=", "ya.ru", 0xFFFC3F1D),
++        SearchEngine("Google", "https://www.google.com/search?q=%s", "https://suggestqueries.google.com/complete/search?client=firefox&q=", "www.google.com", 0xFF4285F4),
++        SearchEngine("Bing", "https://www.bing.com/search?q=%s", "https://api.bing.com/osjson.aspx?query=", "www.bing.com", 0xFF008373),
++        SearchEngine("DuckDuckGo", "https://duckduckgo.com/?q=%s", "https://duckduckgo.com/ac/?type=list&q=", "duckduckgo.com", 0xFFDE5833),
++    )
++
++    /** Добавляются в одно нажатие. */
++    val extra = listOf(
++        SearchEngine("YouTube", "https://www.youtube.com/results?search_query=%s", "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=", "www.youtube.com", 0xFFE53935),
++        SearchEngine("Rutube", "https://rutube.ru/search/?query=%s", "", "rutube.ru", 0xFF14191F),
++        SearchEngine("Википедия", "https://ru.wikipedia.org/w/index.php?search=%s", "https://ru.wikipedia.org/w/api.php?action=opensearch&limit=8&search=", "ru.wikipedia.org", 0xFF5F6368),
++        SearchEngine("GitHub", "https://github.com/search?q=%s", "", "github.com", 0xFF24292F),
++        SearchEngine("Маркет", "https://market.yandex.ru/search?text=%s", "", "market.yandex.ru", 0xFFE0A800),
++        SearchEngine("Ozon", "https://www.ozon.ru/search/?text=%s", "", "www.ozon.ru", 0xFF005BFF),
++        SearchEngine("Wildberries", "https://www.wildberries.ru/catalog/0/search.aspx?search=%s", "", "www.wildberries.ru", 0xFFA73AFD),
++        SearchEngine("Brave", "https://search.brave.com/search?q=%s", "https://search.brave.com/api/suggest?q=", "search.brave.com", 0xFFFB542B),
++        SearchEngine("Startpage", "https://www.startpage.com/do/search?q=%s", "https://www.startpage.com/osuggestions?q=", "www.startpage.com", 0xFF4A5CE8),
++    )
++
++    /** Больше не предлагаются, но у тех, кто ими пользуется, продолжают работать. */
++    private val retired = listOf(
++        SearchEngine("Ecosia", "https://www.ecosia.org/search?q=%s", "https://ac.ecosia.org/autocomplete?type=list&q=", "www.ecosia.org", 0xFF3F8F3B),
++        SearchEngine("Qwant", "https://www.qwant.com/?q=%s", "https://api.qwant.com/api/suggest/?client=opensearch&q=", "www.qwant.com", 0xFF2B5BE0),
++        SearchEngine("Ответы Mail.ru", "https://otvet.mail.ru/search/%s", "", "otvet.mail.ru", 0xFF005FF9),
++        SearchEngine("Хабр", "https://habr.com/ru/search/?q=%s", "", "habr.com", 0xFF65A3BE),
++        SearchEngine("Reddit", "https://www.reddit.com/search/?q=%s", "", "www.reddit.com", 0xFFFF4500),
+     )
+-    var current by mutableStateOf(all[0])
++
++    /** Полноценные поисковики узнаются по сайту, остальные по точному адресу поиска. */
++    internal val bySite = standard + (extra + retired).filter { it.id in setOf("Википедия", "Startpage", "Ecosia", "Qwant", "Ответы Mail.ru") }
++
++    val google = standard.first { it.id == "Google" }
++
++    /** Источники пользователя в порядке показа. Пустым не бывает. */
++    var all by mutableStateOf(standard)
++        internal set
++    var current by mutableStateOf(standard[0])
++
++    fun ready(id: String): SearchEngine? = (standard + extra + retired).firstOrNull { it.id == id }
++    fun byId(id: String): SearchEngine? = all.firstOrNull { it.id == id }
+ }
+ 
++/** Строка списка в настройках: готовый источник хранится одним id, свой - именем и адресом. */
++internal fun enginesToJson(list: List<SearchEngine>): String = JSONArray().apply {
++    list.forEach { e -> put(if (e.custom) JSONObject().put("id", e.id).put("n", e.name).put("u", e.template) else e.id) }
++}.toString()
++
++internal fun enginesFromJson(json: String?): List<SearchEngine> = runCatching {
++    val arr = JSONArray(json.orEmpty())
++    (0 until arr.length()).mapNotNull { i ->
++        when (val v = arr.get(i)) {
++            is String -> SearchEngines.ready(v)
++            is JSONObject -> {
++                val check = checkTemplate(v.optString("u")) as? TemplateCheck.Ready
++                val id = v.optString("id")
++                val name = v.optString("n")
++                if (check == null || id.isBlank() || name.isBlank()) null else customEngine(id, name, check.template)
++            }
++            else -> null
++        }
++    }.distinctBy { it.id }
++}.getOrDefault(emptyList()).ifEmpty { SearchEngines.standard }
++
+ fun parseSearch(url: String): Pair<SearchEngine, String>? {
++    // Сначала точные адреса: «Маркет» или свой раздел Яндекса не должны читаться как обычный поиск Яндекса.
++    for (e in SearchEngines.all) {
++        if (e in SearchEngines.bySite) continue
++        queryFromUrl(e.template, url)?.let { return e to it }
++    }
+     val uri = runCatching { url.toUri() }.getOrNull() ?: return null
+     val host = uri.host ?: return null
+     if (!uri.scheme.equals("http", true) && !uri.scheme.equals("https", true)) return null
+     for (e in SearchEngines.all) {
+-        val base = e.template.toUri().host.orEmpty().split('.').takeLast(2).joinToString(".")
++        if (e !in SearchEngines.bySite) continue
++        val base = templateHost(e.template).split('.').takeLast(2).joinToString(".")
+         if (host != base && !host.endsWith(".$base")) continue
+         if (e.host == "otvet.mail.ru") {
+             val seg = uri.pathSegments
+@@ -58,5 +132,5 @@ fun isSearch(input: String): Boolean = parseAddressInput(input) is AddressInput.
+ fun toUrl(input: String, engine: SearchEngine = SearchEngines.current, external: Boolean = false): String =
+     when (val parsed = parseAddressInput(input, external)) {
+         is AddressInput.Url -> parsed.url
+-        is AddressInput.Query -> engine.template + Uri.encode(parsed.text)
++        is AddressInput.Query -> engine.searchUrl(parsed.text)
+     }
+diff --git a/app/src/main/java/com/hrips/browser/SearchEnginesUi.kt b/app/src/main/java/com/hrips/browser/SearchEnginesUi.kt
+new file mode 100644
+index 0000000..bd1b68d
+--- /dev/null
++++ b/app/src/main/java/com/hrips/browser/SearchEnginesUi.kt
+@@ -0,0 +1,581 @@
++@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
++
++package com.hrips.browser
++
++import android.content.ClipboardManager
++import androidx.compose.animation.Crossfade
++import androidx.compose.animation.animateColorAsState
++import androidx.compose.animation.core.animateFloatAsState
++import androidx.compose.foundation.BorderStroke
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.imePadding
++import androidx.compose.foundation.layout.navigationBarsPadding
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.selection.selectable
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.text.KeyboardActions
++import androidx.compose.foundation.text.KeyboardOptions
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.ExperimentalMaterial3Api
++import androidx.compose.material3.Icon
++import androidx.compose.material3.LocalContentColor
++import androidx.compose.material3.LocalMinimumInteractiveComponentSize
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.SheetValue
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Text
++import androidx.compose.material3.rememberBottomSheetState
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.CompositionLocalProvider
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.key
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
++import androidx.compose.runtime.staticCompositionLocalOf
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.draw.drawBehind
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.Shape
++import androidx.compose.ui.graphics.StrokeCap
++import androidx.compose.ui.graphics.compositeOver
++import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.semantics.heading
++import androidx.compose.ui.semantics.role
++import androidx.compose.ui.semantics.selected
++import androidx.compose.ui.semantics.semantics
++import androidx.compose.ui.semantics.stateDescription
++import androidx.compose.ui.semantics.toggleableState
++import androidx.compose.ui.state.ToggleableState
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.input.ImeAction
++import androidx.compose.ui.text.input.KeyboardCapitalization
++import androidx.compose.ui.text.input.KeyboardType
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.Dp
++import androidx.compose.ui.unit.dp
++
++/** Открывает «Настройки → Поиск» из меню выбора. */
++internal val LocalEngineSettings = staticCompositionLocalOf<(() -> Unit)?> { null }
++
++// ---- Меню выбора в строке поиска ----
++
++@Composable
++fun EnginePicker(current: SearchEngine, glass: Boolean, bar: Dp = HripsLayout.BarHeight, onPick: (SearchEngine) -> Unit) {
++    val chip = HripsLayout.chip(bar)
++    val cs = MaterialTheme.colorScheme
++    var open by remember { mutableStateOf(false) }
++    val rotation = animateFloatAsState(
++        targetValue = if (open) 180f else 0f,
++        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>(),
++        label = "chevron",
++    )
++    Box {
++        // Со стеклом: лёгкий налёт чернил и тонкая кромка. Без стекла: сплошная заливка цветом темы, без кромки
++        // и просвечивания. Открытое меню подсвечивает капсулу сильнее.
++        val ink = LocalContentColor.current
++        val solid = cs.surfaceContainerHigh
++        val fill by animateColorAsState(
++            when {
++                glass -> ink.copy(alpha = if (open) 0.16f else 0.08f)
++                else -> ink.copy(alpha = if (open) 0.18f else 0.10f).compositeOver(solid)
++            },
++            label = "engineChip",
++        )
++        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
++            Surface(
++                onClick = { open = true },
++                shape = CircleShape,
++                color = fill,
++                contentColor = ink,
++                border = if (glass) BorderStroke(1.dp, ink.copy(alpha = 0.10f)) else null,
++                modifier = Modifier.height(chip),
++            ) {
++                Row(Modifier.padding(start = 4.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
++                    EngineLogo(current, chip - 8.dp)
++                    Spacer(Modifier.width(2.dp))
++                    Icon(
++                        HripsIcons.ChevronDown,
++                        "Поисковая система",
++                        Modifier.size(18.dp).graphicsLayer { rotationZ = rotation.value },
++                        tint = ink.copy(alpha = 0.72f),
++                    )
++                }
++            }
++        }
++        HripsDropdown(expanded = open, onDismissRequest = { open = false }) {
++            EngineMenu(current, onPick = { open = false; onPick(it) }, onClose = { open = false })
++        }
++    }
++}
++
++/** Один список: значок, имя и отметка у выбранного. Выбор здесь не меняет основной поиск. */
++@Composable
++private fun EngineMenu(current: SearchEngine, onPick: (SearchEngine) -> Unit, onClose: () -> Unit) {
++    val cs = MaterialTheme.colorScheme
++    val settings = LocalEngineSettings.current
++    Column(Modifier.width(272.dp).padding(horizontal = 8.dp)) {
++        Text(
++            "Искать в", Modifier.padding(start = 12.dp, top = 4.dp, bottom = 8.dp).semantics { heading() },
++            style = MaterialTheme.typography.titleSmall, color = cs.onSurfaceVariant,
++        )
++        SearchEngines.all.forEach { e -> key(e.id) { EngineMenuRow(e, e.id == current.id) { onPick(e) } } }
++        if (settings != null) {
++            Spacer(Modifier.height(8.dp))
++            MenuIsland { ActionLine(HripsIcons.Settings, "Настроить поиск", submenu = true) { onClose(); settings() } }
++        }
++    }
++}
++
++@Composable
++private fun EngineMenuRow(e: SearchEngine, chosen: Boolean, onClick: () -> Unit) {
++    val cs = MaterialTheme.colorScheme
++    val ink = if (chosen) cs.onSecondaryContainer else cs.onSurface
++    Row(
++        Modifier.fillMaxWidth().clip(HripsShapes.S).background(if (chosen) cs.secondaryContainer else Color.Transparent)
++            .menuRow(onPick = onClick)
++            .selectable(selected = chosen, role = Role.RadioButton, onClick = onClick)
++            .heightIn(min = 52.dp).padding(start = 12.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
++        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
++    ) {
++        EngineLogo(e, 32.dp)
++        Text(
++            e.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = ink,
++            fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
++        )
++        if (chosen) Icon(HripsIcons.Check, null, Modifier.size(20.dp), tint = ink)
++    }
++}
++
++@Composable
++fun EngineLogo(e: SearchEngine, size: Dp) {
++    Box(
++        Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.surface),
++        contentAlignment = Alignment.Center,
++    ) {
++        Favicon("https://${e.host}", size, fill = true) {
++            Box(Modifier.size(size).background(Color(e.color)), contentAlignment = Alignment.Center) {
++                // Имя может начинаться с эмодзи: первая буква берётся целиком, а не половиной пары.
++                val letter = if (e.name.isEmpty()) "?" else e.name.substring(0, e.name.offsetByCodePoints(0, 1)).uppercase()
++                Text(letter, color = Color.White, fontSize = with(LocalDensity.current) { (size * 0.5f).toSp() }, fontWeight = FontWeight.Bold)
++            }
++        }
++    }
++}
++
++// ---- Настройки → Поиск ----
++
++@Composable
++internal fun SearchPage(store: Store, onBack: () -> Unit) {
++    var shelf by rememberSaveable { mutableStateOf(false) }
++    var adding by rememberSaveable { mutableStateOf(false) }
++    var editing by rememberSaveable { mutableStateOf<String?>(null) }
++    var confirmClear by rememberSaveable { mutableStateOf(false) }
++    val engines = SearchEngines.all
++    val current = SearchEngines.current
++    PageScaffold("Поиск", onBack) {
++        SectionTitle("Поисковая система")
++        GroupOf(engines) { e, s ->
++            key(e.id) {
++                EngineRow(
++                    e, chosen = current.id == e.id, shape = s, last = engines.size == 1,
++                    onPick = { store.setSearchEngine(e) }, onEdit = { editing = e.id }, onRemove = { removeEngine(store, e) },
++                )
++            }
++        }
++        if (!ImageSearch.supports(current)) {
++            Callout("«${current.name}»: поиска по фото нет, картинки откроются в Google Lens", Modifier.padding(top = 12.dp), icon = HripsIcons.ImageSearch)
++        }
++
++        SectionTitle("Добавить")
++        Group(
++            { s -> AddRow(HripsIcons.Add, "Готовые поиски", "YouTube, Википедия, Ozon и другие", s) { shelf = true } },
++            { s -> AddRow(HripsIcons.Link, "Свой поиск", "С любого сайта, покажем по шагам", s) { adding = true } },
++        )
++
++        SectionTitle("Ввод")
++        Group(
++            { s ->
++                PanelSwitch(
++                    "Подсказки при вводе",
++                    if (current.suggest.isEmpty()) "У «${current.name}» своих подсказок нет. У остальных вводимый текст отправляется выбранному поиску"
++                    else "Вводимый текст отправляется выбранной поисковой системе",
++                    store.suggestionsOn, { store.updateSuggestions(it) },
++                    shape = s,
++                )
++            },
++            { s ->
++                PanelItem(
++                    "Очистить историю поиска",
++                    subtitle = if (store.searches.isEmpty()) "Пока пусто" else "Запросов: ${store.searches.size}",
++                    enabled = store.searches.isNotEmpty(),
++                    onClick = { confirmClear = true },
++                    shape = s,
++                )
++            },
++        )
++    }
++    if (shelf) ShelfSheet(store) { shelf = false }
++    if (adding) EngineSheet(store, null) { adding = false }
++    editing?.let { id -> SearchEngines.byId(id)?.takeIf { it.custom }?.let { e -> EngineSheet(store, e) { editing = null } } }
++    if (confirmClear) ClearSearchesDialog(store) { confirmClear = false }
++}
++
++/** Одно подтверждение для настроек и строки поиска: очистку запросов отменить нельзя. */
++@Composable
++internal fun ClearSearchesDialog(store: Store, onDismiss: () -> Unit) {
++    HripsDialog(
++        icon = HripsIcons.Trash,
++        onDismissRequest = onDismiss,
++        title = { Text("Очистить историю поиска?") },
++        text = { Text("Сохранённых запросов: ${store.searches.size}. Вернуть их будет нельзя. История посещений останется.") },
++        confirmButton = {
++            HripsTextButton(onClick = {
++                onDismiss()
++                store.clearSearches()
++                Notices.show("История поиска очищена")
++            }) { Text("Очистить") }
++        },
++        dismissButton = { HripsTextButton(onClick = onDismiss) { Text("Отмена") } },
++    )
++}
++
++private fun removeEngine(store: Store, e: SearchEngine) {
++    val undo = store.removeEngine(e)
++    if (undo == null) Notices.show("Нужен хотя бы один поиск")
++    else Notices.show("Удалено: ${e.name}", "Отменить", undo)
++}
++
++@Composable
++private fun EngineRow(
++    e: SearchEngine, chosen: Boolean, shape: Shape, last: Boolean,
++    onPick: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit,
++) {
++    val cs = MaterialTheme.colorScheme
++    var menu by remember { mutableStateOf(false) }
++    val ink = if (chosen) cs.onSecondaryContainer else cs.onSurface
++    val muted = if (chosen) ink.copy(alpha = 0.8f) else cs.onSurfaceVariant
++    PressSurface(
++        onClick = onPick, corners = shape.asCorners(), color = if (chosen) cs.secondaryContainer else cs.surfaceContainerHigh, contentColor = ink, grow = 0.dp,
++        modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton; selected = chosen },
++    ) {
++        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
++            EngineLogo(e, 40.dp)
++            Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
++                Text(e.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
++                Text(
++                    e.host.removePrefix("www.") + if (e.custom) " · свой" else "",
++                    style = MaterialTheme.typography.bodyMedium, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
++                )
++            }
++            if (chosen) Box(Modifier.size(24.dp).background(cs.primary, CircleShape), contentAlignment = Alignment.Center) {
++                Icon(HripsIcons.Check, null, Modifier.size(16.dp), tint = cs.onPrimary)
++            }
++            Box {
++                IconButton(onClick = { menu = true }) { Icon(HripsIcons.More, "Действия: ${e.name}", tint = muted) }
++                HripsDropdown(expanded = menu, onDismissRequest = { menu = false }) {
++                    Column(Modifier.width(232.dp).padding(horizontal = 8.dp)) {
++                        MenuIsland {
++                            if (!chosen) ActionLine(HripsIcons.Check, "Сделать основным") { menu = false; onPick() }
++                            if (e.custom) ActionLine(HripsIcons.Pencil, "Изменить") { menu = false; onEdit() }
++                            ActionLine(HripsIcons.Trash, "Удалить", enabled = !last, danger = true) { menu = false; onRemove() }
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
++
++@Composable
++private fun AddRow(icon: ImageVector, title: String, note: String, shape: Shape, onClick: () -> Unit) {
++    val cs = MaterialTheme.colorScheme
++    PressSurface(
++        onClick = onClick, corners = shape.asCorners(), color = cs.surfaceContainerHigh, contentColor = cs.onSurface, grow = 0.dp,
++        modifier = Modifier.fillMaxWidth().jumpTarget(title, shape),
++    ) {
++        RowBody(
++            title, note,
++            leading = {
++                Box(Modifier.size(40.dp).background(cs.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
++                    Icon(icon, null, Modifier.size(22.dp), tint = cs.onPrimaryContainer)
++                }
++            },
++            trailing = { Icon(HripsIcons.ChevronForward.variant(1.8f, 12f / 13f), null, tint = cs.onSurfaceVariant) },
++        )
++    }
++}
++
++// ---- Готовые ----
++
++private val shelves = listOf(
++    "Видео" to listOf("YouTube", "Rutube"),
++    "Знания и код" to listOf("Википедия", "GitHub"),
++    "Покупки" to listOf("Маркет", "Ozon", "Wildberries"),
++    "Поисковики" to listOf("Brave", "Startpage"),
++)
++
++/** Готовые поиски по темам. Лист не закрывается после нажатия: можно отметить несколько сразу, повторное нажатие убирает. */
++@OptIn(ExperimentalMaterial3Api::class)
++@Composable
++private fun ShelfSheet(store: Store, onDismiss: () -> Unit) {
++    // Удалённые базовые возвращаются отсюда же. Список снимается один раз, чтобы строка не пропадала из-под пальца.
++    val removed = remember { SearchEngines.standard.filter { SearchEngines.byId(it.id) == null } }
++    EngineSheetFrame("Готовые поиски", "Нажмите, чтобы добавить или убрать", onDismiss) {
++        shelves.forEach { (title, ids) ->
++            val items = (if (title == "Поисковики") removed else emptyList()) + ids.mapNotNull(SearchEngines::ready)
++            SectionTitle(title)
++            GroupOf(items) { e, s -> key(e.id) { ShelfRow(store, e, s) } }
++        }
++    }
++}
++
++@Composable
++private fun ShelfRow(store: Store, e: SearchEngine, shape: Shape) {
++    val cs = MaterialTheme.colorScheme
++    val added = SearchEngines.byId(e.id) != null
++    PressSurface(
++        onClick = { if (!added) store.addEngine(e) else if (store.removeEngine(e) == null) Notices.show("Нужен хотя бы один поиск") },
++        corners = shape.asCorners(), color = cs.surfaceContainerHigh, contentColor = cs.onSurface, grow = 0.dp,
++        modifier = Modifier.fillMaxWidth().semantics {
++            role = Role.Checkbox
++            toggleableState = ToggleableState(added)
++            stateDescription = if (added) "Добавлено" else "Не добавлено"
++        },
++    ) {
++        RowBody(
++            e.name, e.host.removePrefix("www."),
++            leading = { EngineLogo(e, 40.dp) },
++            trailing = {
++                Crossfade(added, label = "shelfMark") { on ->
++                    Box(Modifier.size(32.dp).background(if (on) cs.primary else cs.primary.copy(alpha = 0.12f), CircleShape), contentAlignment = Alignment.Center) {
++                        Icon(if (on) HripsIcons.Check else HripsIcons.Add, null, Modifier.size(18.dp), tint = if (on) cs.onPrimary else cs.primary)
++                    }
++                }
++            },
++        )
++    }
++}
++
++@OptIn(ExperimentalMaterial3Api::class)
++@Composable
++private fun EngineSheetFrame(title: String, note: String?, onDismiss: () -> Unit, content: @Composable () -> Unit) {
++    HripsSheet(
++        onDismissRequest = onDismiss,
++        sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
++    ) {
++        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
++            Text(title, Modifier.padding(horizontal = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
++            if (note != null) {
++                Text(note, Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
++            }
++            content()
++        }
++    }
++}
++
++// ---- Свой поиск ----
++
++/** Новый поиск ([edit] = null) или правка своего. Поля стоят внутри инструкции: каждый шаг выполняется там, где описан. */
++@Composable
++private fun EngineSheet(store: Store, edit: SearchEngine?, onDismiss: () -> Unit) {
++    val cs = MaterialTheme.colorScheme
++    var name by rememberSaveable { mutableStateOf(edit?.name.orEmpty()) }
++    var address by rememberSaveable { mutableStateOf(edit?.template.orEmpty()) }
++    val check = remember(address) { checkTemplate(address) }
++    val ready = check as? TemplateCheck.Ready
++    val twin = ready?.let { r -> SearchEngines.all.firstOrNull { it.template == r.template && it.id != edit?.id } }
++    val error = when {
++        address.isBlank() -> null
++        check is TemplateCheck.Wrong -> check.reason
++        twin != null -> "Такой поиск уже есть: ${twin.name}"
++        else -> null
++    }
++    val canSave = ready != null && twin == null
++    fun save() {
++        if (ready == null || twin != null) return
++        val title = name.trim().ifEmpty { nameFromHost(ready.host) }
++        if (edit == null) {
++            val mine = store.addEngine(title, ready.template)
++            Notices.show("Добавлено: $title", "Сделать основным") { SearchEngines.byId(mine.id)?.let(store::setSearchEngine) }
++        } else store.editEngine(edit, title, ready.template)
++        onDismiss()
++    }
++    val addressField: @Composable () -> Unit = {
++        AddressField(address, error) { address = it.take(2100) }
++        Reveal(canSave) {
++            Column(Modifier.padding(top = 8.dp)) {
++                ready?.let { AddressSample(it.template.substringBefore(QUERY_SLOT), "ваш запрос", it.template.substringAfter(QUERY_SLOT).replace(QUERY_SLOT, "…")) }
++            }
++        }
++    }
++    val nameField: @Composable () -> Unit = {
++        HripsField(
++            name, { name = it.take(ENGINE_NAME_MAX) },
++            label = { Text("Название") },
++            placeholder = { Text(ready?.let { nameFromHost(it.host) } ?: "Например, Рецепты") },
++            singleLine = true,
++            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
++            keyboardActions = KeyboardActions(onDone = { save() }),
++        )
++    }
++    EngineSheetFrame(if (edit == null) "Свой поиск" else "Изменить поиск", if (edit == null) "Подойдёт почти любой сайт, где есть строка поиска" else null, onDismiss) {
++        Spacer(Modifier.height(20.dp))
++        if (edit == null) {
++            Step(1, "Найдите что-нибудь на нужном сайте", "Любое слово, например «борщ»", done = canSave)
++            Step(2, "Скопируйте адрес результатов", "В нём видно слово, которое вы искали", done = canSave) {
++                AddressSample("https://site.ru/search?q=", "борщ", "")
++            }
++            Step(3, "Вставьте его сюда", "На место слова встанет ваш запрос", done = canSave, content = addressField)
++            Step(4, "Назовите", null, done = canSave && name.isNotBlank(), last = true, content = nameField)
++            Trouble()
++        } else {
++            addressField()
++            Spacer(Modifier.height(12.dp))
++            nameField()
++        }
++        Spacer(Modifier.height(16.dp))
++        Button(onClick = ::save, enabled = canSave, modifier = Modifier.fillMaxWidth().height(56.dp)) {
++            Text(if (edit == null) "Добавить" else "Сохранить", style = MaterialTheme.typography.titleMedium)
++        }
++        if (edit != null && SearchEngines.all.size > 1) {
++            HripsTextButton(
++                onClick = { onDismiss(); removeEngine(store, edit) }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(48.dp),
++                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = destructiveInk(cs)),
++            ) { Text("Удалить") }
++        }
++    }
++}
++
++@Composable
++private fun AddressField(address: String, error: String?, onChange: (String) -> Unit) {
++    val context = LocalContext.current
++    HripsField(
++        address, onChange,
++        label = { Text("Адрес") },
++        singleLine = true, isError = error != null,
++        supportingText = error?.let { { Text(it) } },
++        trailingIcon = {
++            if (address.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(HripsIcons.Close, "Стереть адрес", Modifier.size(20.dp)) }
++            else HripsTextButton(
++                onClick = {
++                    val text = runCatching {
++                        context.getSystemService(ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
++                    }.getOrNull().orEmpty()
++                    if (text.isEmpty()) Notices.show("Буфер обмена пуст") else onChange(text)
++                },
++                modifier = Modifier.padding(end = 6.dp),
++            ) { Text("Вставить") }
++        },
++        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false),
++    )
++}
++
++/** Шаг инструкции: номер в кружке, линия к следующему шагу и, если нужно, поле или пример под текстом. */
++@Composable
++private fun Step(number: Int, title: String, note: String?, done: Boolean = false, last: Boolean = false, content: (@Composable () -> Unit)? = null) {
++    val cs = MaterialTheme.colorScheme
++    val line = cs.outlineVariant
++    val disc by animateColorAsState(if (done) cs.primary else cs.primaryContainer, label = "stepDisc")
++    val ink by animateColorAsState(if (done) cs.onPrimary else cs.onPrimaryContainer, label = "stepInk")
++    Row(
++        Modifier.fillMaxWidth().drawBehind {
++            if (last) return@drawBehind
++            val x = 22.dp.toPx()
++            drawLine(line, Offset(x, 34.dp.toPx()), Offset(x, size.height - 6.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
++        }.padding(start = 8.dp, bottom = if (last) 0.dp else 20.dp),
++        horizontalArrangement = Arrangement.spacedBy(14.dp),
++    ) {
++        Box(Modifier.size(28.dp).background(disc, CircleShape), contentAlignment = Alignment.Center) {
++            if (done) Icon(HripsIcons.Check, null, Modifier.size(16.dp), tint = ink)
++            else Text("$number", style = MaterialTheme.typography.labelLarge, color = ink)
++        }
++        Column(Modifier.weight(1f).padding(top = 2.dp)) {
++            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
++            if (note != null) Text(note, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
++            if (content != null) {
++                Spacer(Modifier.height(10.dp))
++                content()
++            }
++        }
++    }
++}
++
++/** Адрес, в котором место запроса выделено: так видно, что именно будет подставляться. */
++@Composable
++private fun AddressSample(before: String, slot: String, after: String) {
++    val cs = MaterialTheme.colorScheme
++    val style = MaterialTheme.typography.bodyMedium
++    Row(
++        Modifier.fillMaxWidth().clip(HripsShapes.S).background(cs.onSurface.copy(alpha = 0.05f)).padding(horizontal = 12.dp, vertical = 10.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        Icon(HripsIcons.Globe, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
++        Spacer(Modifier.width(8.dp))
++        Text(
++            before.substringAfter("://").removePrefix("www."), Modifier.weight(1f, fill = false),
++            style = style, color = cs.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.MiddleEllipsis,
++        )
++        Text(
++            slot, Modifier.padding(horizontal = 3.dp).background(cs.primary, CircleShape).padding(horizontal = 9.dp, vertical = 2.dp),
++            style = style, fontWeight = FontWeight.Medium, color = cs.onPrimary, maxLines = 1, softWrap = false,
++        )
++        if (after.isNotEmpty()) {
++            Text(after, Modifier.weight(0.4f, fill = false), style = style, color = cs.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
++        }
++    }
++}
++
++/** Два случая, когда вставить адрес мало. Свёрнуты, чтобы не мешать тем, у кого всё получилось. */
++@Composable
++private fun Trouble() {
++    val cs = MaterialTheme.colorScheme
++    var open by rememberSaveable { mutableStateOf(false) }
++    val turn = animateFloatAsState(if (open) 180f else 0f, MaterialTheme.motionScheme.fastSpatialSpec<Float>(), label = "trouble")
++    Column(Modifier.fillMaxWidth().padding(top = 16.dp).clip(HripsShapes.M).background(cs.surfaceContainerHigh)) {
++        Row(
++            Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }
++                .semantics { stateDescription = if (open) "Развёрнуто" else "Свёрнуто" }
++                .heightIn(min = 52.dp).padding(horizontal = 16.dp),
++            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
++        ) {
++            Icon(HripsIcons.Info, null, Modifier.size(20.dp), tint = cs.onSurfaceVariant)
++            Text("Не получается?", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
++            Icon(HripsIcons.ChevronDown, null, Modifier.size(20.dp).graphicsLayer { rotationZ = turn.value }, tint = cs.onSurfaceVariant)
++        }
++        Reveal(open) {
++            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
++                Tip("Место для запроса не нашлось", "Замените слово в адресе на $QUERY_SLOT. Было site.ru/find/борщ, станет site.ru/find/$QUERY_SLOT")
++                Tip("В адресе нет слова, которое вы искали", "Такой сайт не передаёт запрос через адрес, добавить его не выйдет")
++            }
++        }
++    }
++}
++
++@Composable
++private fun Tip(title: String, text: String) {
++    Column {
++        Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
++        Text(text, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
++    }
++}
+diff --git a/app/src/main/java/com/hrips/browser/SearchPanel.kt b/app/src/main/java/com/hrips/browser/SearchPanel.kt
+index 194ff06..4f90994 100644
+--- a/app/src/main/java/com/hrips/browser/SearchPanel.kt
++++ b/app/src/main/java/com/hrips/browser/SearchPanel.kt
+@@ -3,14 +3,11 @@
+ 
+ package com.hrips.browser
+ 
+-import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.core.net.toUri
+ import android.content.ClipboardManager
+ import android.content.Context
+ import android.net.Uri
+ import android.os.SystemClock
+-import androidx.compose.animation.core.animateFloatAsState
+-import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.*
+ import androidx.compose.foundation.lazy.LazyColumn
+ import androidx.compose.foundation.lazy.LazyRow
+@@ -26,8 +23,6 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
+ import androidx.compose.foundation.text.input.rememberTextFieldState
+ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+ import androidx.compose.material3.*
+-import androidx.compose.animation.animateColorAsState
+-import androidx.compose.foundation.BorderStroke
+ import androidx.compose.runtime.*
+ import androidx.compose.ui.Alignment
+ import androidx.compose.foundation.layout.widthIn
+@@ -38,7 +33,6 @@ import androidx.compose.ui.draw.rotate
+ import androidx.compose.ui.focus.FocusRequester
+ import androidx.compose.ui.focus.focusRequester
+ import androidx.compose.ui.graphics.Color
+-import androidx.compose.ui.graphics.compositeOver
+ import androidx.compose.ui.graphics.SolidColor
+ import androidx.compose.ui.graphics.vector.ImageVector
+ import androidx.compose.ui.platform.LocalContext
+@@ -153,6 +147,7 @@ fun SearchPanel(
+     initial: String,
+     initialEngine: SearchEngine,
+     onSubmit: (text: String, engine: SearchEngine) -> Unit,
++    onPickEngine: (SearchEngine) -> Unit = {},
+     incognito: Boolean = false,
+     /** Карточка поверх страницы (планшет): высота по содержимому, отступы экрана не нужны. */
+     floating: Boolean = false,
+@@ -165,6 +160,7 @@ fun SearchPanel(
+     val cs = MaterialTheme.colorScheme
+     val ctx = LocalContext.current
+     var engine by remember { mutableStateOf(initialEngine) }
++    var confirmClear by remember { mutableStateOf(false) }
+     val input = rememberTextFieldState(initial, TextRange(0, initial.length))
+     val text = input.text.toString()
+     var clip by remember { mutableStateOf<String?>(null) }
+@@ -186,7 +182,7 @@ fun SearchPanel(
+     LaunchedEffect(engine, store.suggestionsOn, incognito) {
+         if (incognito) return@LaunchedEffect
+         val app = ctx.applicationContext as? HripsApp
+-        app?.browserIfReady?.connectHost(runCatching { engine.template.toUri().host }.getOrNull())
++        app?.browserIfReady?.connectHost(templateHost(engine.template))
+     }
+     LaunchedEffect(address, incognito) {
+         if (incognito || address == null) return@LaunchedEffect
+@@ -200,6 +196,8 @@ fun SearchPanel(
+         remote = Suggestions.fetch(engine, q)
+     }
+ 
++    if (confirmClear) ClearSearchesDialog(store) { confirmClear = false; focus.requestFocus() }
++
+     fun submit(text: String) {
+         if (text.isNotBlank()) onSubmit(text.trim(), engine)
+     }
+@@ -253,7 +251,7 @@ fun SearchPanel(
+                     modifier = Modifier.weight(1f).height(bar),
+                 ) {
+                     Row(Modifier.fillMaxSize().padding(start = inset), verticalAlignment = Alignment.CenterVertically) {
+-                        EnginePicker(engine, glass = store.glass.enabled, bar = bar) { engine = it; focus.requestFocus() }
++                        EnginePicker(engine, glass = store.glass.enabled, bar = bar) { engine = it; onPickEngine(it); focus.requestFocus() }
+                         BasicTextField(
+                             state = input,
+                             lineLimits = TextFieldLineLimits.SingleLine,
+@@ -374,7 +372,7 @@ fun SearchPanel(
+                 }
+                 if (!typing && store.searches.isNotEmpty()) {
+                     item {
+-                        HripsTextButton(onClick = { store.clearSearches() }, modifier = Modifier.fillMaxWidth()) { Text("Очистить все") }
++                        HripsTextButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) { Text("Очистить все") }
+                     }
+                 }
+             }
+@@ -404,93 +402,3 @@ private fun PageCard(page: Tab, onCopy: () -> Unit, onShare: () -> Unit) {
+         )
+     }
+ }
+-
+-@Composable
+-fun EnginePicker(current: SearchEngine, glass: Boolean, bar: Dp = HripsLayout.BarHeight, onPick: (SearchEngine) -> Unit) {
+-    val chip = HripsLayout.chip(bar)
+-    val cs = MaterialTheme.colorScheme
+-    var open by remember { mutableStateOf(false) }
+-    val rotation = animateFloatAsState(
+-        targetValue = if (open) 180f else 0f,
+-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>(),
+-        label = "chevron",
+-    )
+-    Box {
+-        // Со стеклом: лёгкий налёт чернил и тонкая кромка. Без стекла: сплошная заливка цветом темы, без кромки
+-        // и просвечивания. Открытое меню подсвечивает капсулу сильнее.
+-        val ink = LocalContentColor.current
+-        val solid = cs.surfaceContainerHigh
+-        val fill by animateColorAsState(
+-            when {
+-                glass -> ink.copy(alpha = if (open) 0.16f else 0.08f)
+-                else -> ink.copy(alpha = if (open) 0.18f else 0.10f).compositeOver(solid)
+-            },
+-            label = "engineChip",
+-        )
+-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+-        Surface(
+-            onClick = { open = true },
+-            shape = CircleShape,
+-            color = fill,
+-            contentColor = ink,
+-            border = if (glass) BorderStroke(1.dp, ink.copy(alpha = 0.10f)) else null,
+-            modifier = Modifier.height(chip),
+-        ) {
+-            Row(Modifier.padding(start = 4.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+-                EngineLogo(current, chip - 8.dp)
+-                Spacer(Modifier.width(2.dp))
+-                Icon(
+-                    HripsIcons.ChevronDown,
+-                    "Поисковая система",
+-                    Modifier.size(18.dp).graphicsLayer { rotationZ = rotation.value },
+-                    tint = ink.copy(alpha = 0.72f),
+-                )
+-            }
+-        }
+-        }
+-        HripsDropdown(
+-            expanded = open,
+-            onDismissRequest = { open = false },
+-        ) {
+-            Text(
+-                "Искать через (только сейчас)",
+-                style = MaterialTheme.typography.labelMedium,
+-                color = cs.onSurfaceVariant,
+-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+-            )
+-            SearchEngines.all.forEach { e ->
+-                val selected = e.name == current.name
+-                Surface(
+-                    onClick = { onPick(e); open = false },
+-                    shape = HripsShapes.M,
+-                    color = if (selected) cs.primaryContainer else Color.Transparent,
+-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp).fillMaxWidth(),
+-                ) {
+-                    Row(
+-                        Modifier.widthIn(min = 220.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+-                        verticalAlignment = Alignment.CenterVertically,
+-                    ) {
+-                        EngineLogo(e, 32.dp)
+-                        Spacer(Modifier.width(14.dp))
+-                        Text(e.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+-                        if (selected) Icon(HripsIcons.Check, null, Modifier.padding(start = 12.dp).size(20.dp), tint = cs.primary)
+-                    }
+-                }
+-            }
+-        }
+-    }
+-}
+-
+-@Composable
+-fun EngineLogo(e: SearchEngine, size: Dp) {
+-    Box(
+-        Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.surface),
+-        contentAlignment = Alignment.Center,
+-    ) {
+-        Favicon("https://${e.host}", size, fill = true) {
+-            Box(Modifier.size(size).background(Color(e.color)), contentAlignment = Alignment.Center) {
+-                Text(e.name.first().uppercase(), color = Color.White, fontSize = with(LocalDensity.current) { (size * 0.5f).toSp() }, fontWeight = FontWeight.Bold)
+-            }
+-        }
+-    }
+-}
+diff --git a/app/src/main/java/com/hrips/browser/SearchTemplates.kt b/app/src/main/java/com/hrips/browser/SearchTemplates.kt
+new file mode 100644
+index 0000000..7bf2357
+--- /dev/null
++++ b/app/src/main/java/com/hrips/browser/SearchTemplates.kt
+@@ -0,0 +1,102 @@
++package com.hrips.browser
++
++import java.net.URLDecoder
++
++/**
++ * Адрес поиска с местом для запроса. Чистая логика без Android API, покрыта SearchTemplatesTest.
++ * Место отмечено [QUERY_SLOT], как в Chrome и Firefox: в правильном адресе «%s» само встретиться не может.
++ */
++internal const val QUERY_SLOT = "%s"
++
++internal const val ENGINE_NAME_MAX = 40
++private const val TEMPLATE_MAX = 2000
++
++/** Как сайты называют параметр с запросом. По нему место для запроса находится в адресе, скопированном со страницы результатов. */
++private val QUERY_PARAMS = listOf(
++    "q", "query", "text", "search_query", "search", "searchtext", "kp_query", "keyword", "keywords", "term", "find", "wd", "words", "s", "k", "p",
++)
++
++internal sealed interface TemplateCheck {
++    /** [found] - имя параметра, если место для запроса нашлось само. */
++    data class Ready(val template: String, val host: String, val found: String?) : TemplateCheck
++    data class Wrong(val reason: String) : TemplateCheck
++}
++
++private fun authorityOf(url: String) = url.substringAfter("://").takeWhile { it != '/' && it != '?' && it != '#' }
++
++internal fun templateHost(template: String): String {
++    val authority = authorityOf(template)
++    return if (authority.startsWith("[")) authority.substringBefore(']') + "]" else authority.substringBefore(':')
++}
++
++internal fun fillTemplate(template: String, encodedQuery: String): String = template.replace(QUERY_SLOT, encodedQuery)
++
++/** Приводит введённое к адресу с [QUERY_SLOT]. Подходит и адрес страницы результатов: слово поиска в нём заменится само. */
++internal fun checkTemplate(raw: String): TemplateCheck {
++    var t = raw.trim().replace("{searchTerms}", QUERY_SLOT, ignoreCase = true).replace("%S", QUERY_SLOT)
++    if (t.isEmpty()) return TemplateCheck.Wrong("Вставьте адрес поиска")
++    if (t.length > TEMPLATE_MAX) return TemplateCheck.Wrong("Слишком длинный адрес")
++    t = t.replace(" ", "%20")
++    if (t.any { it.isWhitespace() || it.isISOControl() }) return TemplateCheck.Wrong("В адресе лишний перенос строки")
++    val scheme = t.substringBefore("://", "").lowercase()
++    if (scheme.isNotEmpty() && scheme.all { it.isLetterOrDigit() || it in "+-." } && scheme != "http" && scheme != "https") {
++        return TemplateCheck.Wrong("Подходят только адреса http и https")
++    }
++    val bare = if (scheme == "http" || scheme == "https") t.substringAfter("://") else t
++    if (QUERY_SLOT in bare.takeWhile { it != '/' && it != '?' && it != '#' }) return TemplateCheck.Wrong("Место для запроса должно стоять после имени сайта")
++    val address = parseAddressInput(bare) as? AddressInput.Url ?: return TemplateCheck.Wrong("Это не похоже на адрес сайта")
++    val url = if (bare === t) address.url else "$scheme://$bare"
++    val host = templateHost(url).lowercase()
++    if (QUERY_SLOT in url) return TemplateCheck.Ready(url, host, null)
++
++    val clean = url.substringBefore('#')
++    val params = clean.substringAfter('?', "").split('&').filter { it.isNotEmpty() }
++    val filled = params.filter { it.substringAfter('=', "").isNotEmpty() }.map { it.substringBefore('=') }
++    val name = QUERY_PARAMS.firstNotNullOfOrNull { known -> filled.firstOrNull { it.equals(known, ignoreCase = true) } }
++        ?: filled.singleOrNull()
++        ?: return TemplateCheck.Wrong("Не видно, куда подставлять запрос. Поставьте $QUERY_SLOT на место слова поиска")
++    var done = false
++    val query = params.joinToString("&") {
++        if (!done && it.substringBefore('=') == name && it.substringAfter('=', "").isNotEmpty()) { done = true; "$name=$QUERY_SLOT" } else it
++    }
++    return TemplateCheck.Ready(clean.substringBefore('?') + "?" + query, host, name)
++}
++
++/** «www.» и «m.» у одного сайта взаимозаменяемы: мобильная версия открывается сама. */
++private fun plainHost(host: String) = host.lowercase().removePrefix("www.").removePrefix("m.")
++
++/** Имя из адреса: «rutube.ru» → «Rutube», «search.brave.com» → «Brave». */
++internal fun nameFromHost(host: String): String {
++    val plain = plainHost(host)
++    if (plain.startsWith("[") || plain.all { it.isDigit() || it == '.' }) return plain
++    val labels = plain.split('.')
++    return (labels.getOrNull(labels.size - 2) ?: labels.first()).replaceFirstChar { it.uppercase() }.take(ENGINE_NAME_MAX)
++}
++
++private fun decode(value: String, plusIsSpace: Boolean): String? =
++    runCatching { URLDecoder.decode(if (plusIsSpace) value else value.replace("+", "%2B"), "UTF-8") }.getOrNull()?.takeIf { it.isNotBlank() }
++
++/** Запрос, с которым [template] дал бы страницу [url]; null, если страница открыта не этим поиском. */
++internal fun queryFromUrl(template: String, url: String): String? {
++    if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) return null
++    if (plainHost(templateHost(template)) != plainHost(templateHost(url))) return null
++    fun path(u: String) = u.substringAfter("://").substringBefore('#').substringBefore('?').substringAfter('/', "").trimEnd('/')
++    fun params(u: String) = u.substringBefore('#').substringAfter('?', "").split('&').filter { it.isNotEmpty() }
++    val wantedPath = path(template)
++    val realPath = path(url)
++    if (QUERY_SLOT in wantedPath) {
++        val before = wantedPath.substringBefore(QUERY_SLOT)
++        val after = wantedPath.substringAfter(QUERY_SLOT)
++        if (realPath.length <= before.length + after.length || !realPath.startsWith(before) || !realPath.endsWith(after)) return null
++        val part = realPath.substring(before.length, realPath.length - after.length)
++        return if ('/' in part) null else decode(part, plusIsSpace = false)
++    }
++    if (wantedPath != realPath) return null
++    val slot = params(template).firstOrNull { QUERY_SLOT in it } ?: return null
++    val name = slot.substringBefore('=')
++    val before = slot.substringAfter('=').substringBefore(QUERY_SLOT)
++    val after = slot.substringAfter('=').substringAfter(QUERY_SLOT)
++    val value = params(url).firstOrNull { it.substringBefore('=') == name }?.substringAfter('=', "") ?: return null
++    if (value.length <= before.length + after.length || !value.startsWith(before) || !value.endsWith(after)) return null
++    return decode(value.substring(before.length, value.length - after.length), plusIsSpace = true)
++}
+diff --git a/app/src/main/java/com/hrips/browser/SettingsHomePages.kt b/app/src/main/java/com/hrips/browser/SettingsHomePages.kt
+index 98a1cdf..08e0776 100644
+--- a/app/src/main/java/com/hrips/browser/SettingsHomePages.kt
++++ b/app/src/main/java/com/hrips/browser/SettingsHomePages.kt
+@@ -6,18 +6,22 @@ import androidx.compose.foundation.Image
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.BoxWithConstraints
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxHeight
+ import androidx.compose.runtime.produceState
+-import androidx.compose.ui.graphics.ColorFilter
+ import androidx.compose.ui.graphics.ImageBitmap
+ import androidx.compose.ui.res.painterResource
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.offset
++import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
++import androidx.compose.material3.Icon
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+@@ -27,53 +31,11 @@ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+-import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.draw.rotate
+ import androidx.compose.ui.graphics.Shape
+ import androidx.compose.ui.layout.ContentScale
+ import androidx.compose.ui.platform.LocalContext
+-import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.unit.sp
+-
+-@Composable
+-internal fun SearchPage(store: Store, onBack: () -> Unit) {
+-    PageScaffold("Поиск", onBack) {
+-        SectionTitle("Поисковая система")
+-        TwoColumnGrid(SearchEngines.all) { e, m ->
+-            SelectCard(SearchEngines.current == e, { store.setSearchEngine(e) }, m) {
+-                EngineLogo(e, 32.dp)
+-                // Узкая карточка на телефоне: длинное имя («DuckDuckGo», «Ответы Mail.ru») слегка уменьшается, а не обрезается.
+-                Text(
+-                    e.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+-                    autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = MaterialTheme.typography.titleSmall.fontSize),
+-                )
+-            }
+-        }
+-
+-        SectionTitle("Ввод")
+-        Group(
+-            { s ->
+-                PanelSwitch(
+-                    "Подсказки при вводе", "Вводимый текст отправляется выбранной поисковой системе",
+-                    store.suggestionsOn, { store.updateSuggestions(it) },
+-                    shape = s,
+-                )
+-            },
+-            { s ->
+-                PanelItem(
+-                    "Очистить историю поиска",
+-                    subtitle = if (store.searches.isEmpty()) "Пока пусто" else "Запросов: ${store.searches.size}",
+-                    enabled = store.searches.isNotEmpty(),
+-                    onClick = {
+-                        store.clearSearches()
+-                        Notices.show("История поиска очищена")
+-                    },
+-                    shape = s,
+-                )
+-            },
+-        )
+-    }
+-}
+ 
+ /**
+  * Пять разделов одного вида: заголовок и под ним строки-карточки ([LookGroup]). Порядок от общего к частному:
+@@ -163,28 +125,15 @@ private fun TabsSection(st: Store) {
+ 
+ @Composable
+ private fun WallpaperCard(wallpaper: Wallpaper, shape: Shape) {
+-    val cs = MaterialTheme.colorScheme
+     val custom = wallpaper.custom
+     val dayPreview by produceState<ImageBitmap?>(null) { value = wallpaper.preview(dark = false, width = 640) }
+     val nightPreview by produceState<ImageBitmap?>(null) { value = wallpaper.preview(dark = true, width = 640) }
+     LookCard(shape, "Обои") {
+         PreviewChoiceRow(
+-            options = listOf(WALLPAPER_DEFAULT, WALLPAPER_CUSTOM, WALLPAPER_OFF),
++            options = listOf(WALLPAPER_DEFAULT, WALLPAPER_CUSTOM),
+             isSelected = { wallpaper.mode == it },
+-            label = {
+-                when (it) {
+-                    WALLPAPER_DEFAULT -> "Зимний лес"
+-                    WALLPAPER_CUSTOM -> "Своё фото"
+-                    else -> "Без обоев"
+-                }
+-            },
+-            supporting = {
+-                when (it) {
+-                    WALLPAPER_DEFAULT -> "День и ночь по теме"
+-                    WALLPAPER_CUSTOM -> "Из галереи"
+-                    else -> "Цвет темы"
+-                }
+-            },
++            label = { if (it == WALLPAPER_CUSTOM) "Своё фото" else "Зимний лес" },
++            supporting = { if (it == WALLPAPER_CUSTOM) "Из галереи" else "День и ночь по теме" },
+             onSelect = { if (it == WALLPAPER_CUSTOM && custom == null) wallpaper.pick?.invoke() else wallpaper.select(it) },
+         ) { v ->
+             when (v) {
+@@ -196,24 +145,10 @@ private fun WallpaperCard(wallpaper: Wallpaper, shape: Shape) {
+                         }
+                     }
+                 }
+-                WALLPAPER_CUSTOM -> Box(
+-                    Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(cs.primaryContainer, cs.tertiaryContainer))),
+-                    contentAlignment = Alignment.Center,
+-                ) {
+-                    if (custom != null) {
+-                        Image(custom.bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+-                    } else {
+-                        ShapeBadge(HripsIcons.Image, 44.dp, badge = Badge.FLOWER, container = cs.primary, content = cs.onPrimary)
+-                    }
+-                }
+-                else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+-                    Image(
+-                        painter = painterResource(R.drawable.logo_panda),
+-                        contentDescription = null,
+-                        modifier = Modifier.fillMaxWidth(0.5f),
+-                        contentScale = ContentScale.Fit,
+-                        colorFilter = ColorFilter.tint(cs.onSurfaceVariant),
+-                    )
++                else -> if (custom != null) {
++                    Image(custom.bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
++                } else {
++                    EmptyPhoto()
+                 }
+             }
+         }
+@@ -229,6 +164,30 @@ private fun WallpaperCard(wallpaper: Wallpaper, shape: Shape) {
+     }
+ }
+ 
++/** Пустая плитка «Своё фото»: две подложки внахлёст, на передней значок. Поверхности и акцент берутся из темы. */
++@Composable
++private fun EmptyPhoto() {
++    val cs = MaterialTheme.colorScheme
++    BoxWithConstraints(Modifier.fillMaxSize().background(cs.surface), contentAlignment = Alignment.Center) {
++        val plate = minOf(maxHeight * 0.54f, 76.dp)
++        val shape = RoundedCornerShape(plate * 0.3f)
++        Box(
++            Modifier.offset(x = -plate * 0.3f, y = -plate * 0.03f).size(plate).rotate(-12f)
++                .background(cs.surfaceContainerHigh, shape),
++        )
++        // Зазор цвета плитки отделяет переднюю подложку от задней без тени.
++        val gap = plate * 0.055f
++        Box(
++            Modifier.offset(x = plate * 0.24f, y = plate * 0.03f).size(plate + gap * 2).rotate(7f)
++                .background(cs.surface, RoundedCornerShape(plate * 0.3f + gap)).padding(gap)
++                .background(cs.surfaceContainerHighest, shape),
++            contentAlignment = Alignment.Center,
++        ) {
++            Icon(HripsIcons.Image, null, Modifier.size(plate * 0.5f), tint = cs.primary)
++        }
++    }
++}
++
+ @Composable
+ private fun AppIconPicker() {
+     val context = LocalContext.current
+diff --git a/app/src/main/java/com/hrips/browser/SettingsIndex.kt b/app/src/main/java/com/hrips/browser/SettingsIndex.kt
+index c398f29..c1e6671 100644
+--- a/app/src/main/java/com/hrips/browser/SettingsIndex.kt
++++ b/app/src/main/java/com/hrips/browser/SettingsIndex.kt
+@@ -18,6 +18,8 @@ internal class SettingEntry(val title: String, val keywords: String, val page: S
+ 
+ internal val settingsIndex = listOf(
+     SettingEntry("Поисковая система", "google yandex яндекс duckduckgo bing поиск движок", SettingsPage.SEARCH),
++    SettingEntry("Готовые поиски", "добавить поисковик youtube википедия rutube ozon wildberries маркет github brave startpage", SettingsPage.SEARCH),
++    SettingEntry("Свой поиск", "добавить поисковик новый адрес сайт источник инструкция гайд как", SettingsPage.SEARCH),
+     SettingEntry("Подсказки при вводе", "варианты запросов автодополнение", SettingsPage.SEARCH),
+     SettingEntry("Очистить историю поиска", "запросы удалить", SettingsPage.SEARCH),
+     SettingEntry("Оформление", "тема светлая тёмная темная ночная системная", SettingsPage.HOME),
+diff --git a/app/src/main/java/com/hrips/browser/SettingsScreen.kt b/app/src/main/java/com/hrips/browser/SettingsScreen.kt
+index 5694068..85a37f1 100644
+--- a/app/src/main/java/com/hrips/browser/SettingsScreen.kt
++++ b/app/src/main/java/com/hrips/browser/SettingsScreen.kt
+@@ -114,9 +114,11 @@ fun SettingsScreen(
+     onBack: () -> Unit,
+     onSitePermissions: () -> Unit,
+     onPasswords: () -> Unit,
++    /** Раздел, с которого открыть. «Назад» из него ведёт туда, откуда пришли, а не в список. */
++    start: SettingsPage? = null,
+ ) {
+     // Раздел и запрос живут здесь: поворот и складной экран меняют вид настроек, а не место в них.
+-    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
++    var page by rememberSaveable { mutableStateOf(start) }
+     var query by rememberSaveable { mutableStateOf("") }
+     val jump = remember { SettingJump() }
+     val open: (SettingsPage) -> Unit = { jump.title = null; page = it }
+@@ -139,7 +141,7 @@ fun SettingsScreen(
+     }
+     CompositionLocalProvider(LocalSettingJump provides jump) {
+         if (isWideWindow()) TwoPane(page ?: SettingsPage.SEARCH, onBack, list, detail)
+-        else SinglePane(page, onBack, { jump.title = null; page = null }, list, detail)
++        else SinglePane(page, onBack, { jump.title = null; if (start != null && page == start) onBack() else page = null }, list, detail)
+     }
+ }
+ 
+diff --git a/app/src/main/java/com/hrips/browser/Store.kt b/app/src/main/java/com/hrips/browser/Store.kt
+index 2373a7d..ffc7c6a 100644
+--- a/app/src/main/java/com/hrips/browser/Store.kt
++++ b/app/src/main/java/com/hrips/browser/Store.kt
+@@ -678,8 +678,11 @@ class Store(context: Context) {
+ 
+     init {
+         PageImages.enabled = pageImages
+-        SearchEngines.current = SearchEngines.all.firstOrNull { it.name == prefs.getString("engine", null) }
+-            ?: SearchEngines.all[0]
++        SearchEngines.all = enginesFromJson(prefs.getString("engines", null))
++        val chosen = prefs.getString("engine", null)
++        // Выбранный до обновления поиск мог выйти из начального списка: он остаётся, пока его не удалят.
++        if (!prefs.contains("engines")) chosen?.let(SearchEngines::ready)?.let(::addEngine)
++        SearchEngines.current = chosen?.let(SearchEngines::byId) ?: SearchEngines.all[0]
+         searches.addAll(readStrings("searches"))
+         migrateLists()
+         bookmarks.addAll(load("bookmarks"))
+@@ -757,7 +760,42 @@ class Store(context: Context) {
+ 
+     fun setSearchEngine(e: SearchEngine) {
+         SearchEngines.current = e
+-        put("engine", e.name)
++        put("engine", e.id)
++    }
++
++    private fun saveEngines(list: List<SearchEngine>) {
++        SearchEngines.all = list
++        put("engines", enginesToJson(list))
++    }
++
++    /** Новый поиск встаёт в конец списка, выбор основного не меняется. */
++    fun addEngine(e: SearchEngine) {
++        if (SearchEngines.byId(e.id) == null) saveEngines(SearchEngines.all + e)
++    }
++
++    fun addEngine(name: String, template: String): SearchEngine =
++        customEngine("custom:" + java.util.UUID.randomUUID(), name, template).also(::addEngine)
++
++    fun editEngine(old: SearchEngine, name: String, template: String) {
++        val fresh = customEngine(old.id, name, template)
++        saveEngines(SearchEngines.all.map { if (it.id == old.id) fresh else it })
++        if (SearchEngines.current.id == old.id) SearchEngines.current = fresh
++    }
++
++    /** Возвращает отмену или null, если источник последний: искать было бы нечем. */
++    fun removeEngine(e: SearchEngine): (() -> Unit)? {
++        val list = SearchEngines.all
++        val index = list.indexOfFirst { it.id == e.id }
++        if (index < 0 || list.size < 2) return null
++        val wasCurrent = SearchEngines.current.id == e.id
++        saveEngines(list.filterIndexed { i, _ -> i != index })
++        if (wasCurrent) setSearchEngine(SearchEngines.all[0])
++        return {
++            if (SearchEngines.byId(e.id) == null) {
++                saveEngines(SearchEngines.all.toMutableList().apply { add(index.coerceAtMost(size), e) })
++                if (wasCurrent) setSearchEngine(e)
++            }
++        }
+     }
+ 
+     fun isBookmarked(url: String) = bookmarks.any { it.url == url }
+diff --git a/app/src/main/java/com/hrips/browser/SvgPicture.kt b/app/src/main/java/com/hrips/browser/SvgPicture.kt
+new file mode 100644
+index 0000000..0f59c9b
+--- /dev/null
++++ b/app/src/main/java/com/hrips/browser/SvgPicture.kt
+@@ -0,0 +1,145 @@
++package com.hrips.browser
++
++import android.graphics.Bitmap
++import android.graphics.Canvas
++import android.graphics.Path
++import android.graphics.Paint
++import android.graphics.RectF
++import androidx.compose.ui.graphics.asImageBitmap
++import androidx.core.graphics.createBitmap
++import com.caverock.androidsvg.SVG
++import java.io.ByteArrayInputStream
++import java.util.zip.GZIPInputStream
++import kotlin.math.roundToInt
++
++/** SVG системный декодер не открывает: файл рисуется в растр с запасом под увеличение. */
++internal object SvgPicture {
++    /** Длинная сторона растра. Вектор не теряет чёткости, пока на экране не больше точек, чем здесь. */
++    const val RASTER_EDGE = 3072
++    private const val MAX_BYTES = 8 * 1024 * 1024
++    private const val HEAD = 16 * 1024
++    /** Страница может подсунуть файл, который рисуется вечно (вложенные use). Столько ждём и бросаем. */
++    private const val DRAW_LIMIT_NS = 4_000_000_000L
++    private val root = Regex("<(?:\\w+:)?svg[\\s>]")
++    /** Сущность, которая ссылается на другую: так раздувают файл до гигабайтов. Illustrator пишет только простые. */
++    private val nestedEntity = Regex("<!ENTITY[^>]*[%&]")
++
++    fun matches(bytes: ByteArray): Boolean {
++        val head = if (isGzip(bytes)) runCatching { unzip(bytes, HEAD) }.getOrNull() ?: return false else bytes
++        val text = String(head, 0, minOf(head.size, HEAD), Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n')
++        return text.startsWith("<") && root.containsMatchIn(text)
++    }
++
++    fun decode(url: String, bytes: ByteArray, edge: Int): PicturePreview.Ready {
++        require(bytes.size <= MAX_BYTES)
++        val data = if (isGzip(bytes)) unzip(bytes, MAX_BYTES + 1).also { require(it.size <= MAX_BYTES) } else bytes
++        require(!nestedEntity.containsMatchIn(String(data, Charsets.UTF_8)))
++        val svg = SVG.getFromInputStream(ByteArrayInputStream(data))
++        val box: RectF? = svg.documentViewBox?.takeIf { it.width() > 0f && it.height() > 0f }
++        var w = svg.documentWidth
++        var h = svg.documentHeight
++        // Размера в файле может не быть или он в процентах: тогда пропорции из viewBox, а без него 300 × 150, как на странице.
++        val aspect = if (box != null) box.width() / box.height() else 2f
++        if (w <= 0f && h <= 0f) {
++            w = box?.width() ?: 300f
++            h = box?.height() ?: 150f
++        } else if (w <= 0f) w = h * aspect
++        else if (h <= 0f) h = w / aspect
++        require(w.isFinite() && h.isFinite() && w > 0f && h > 0f)
++        if (box == null) svg.setDocumentViewBox(0f, 0f, w, h)
++        svg.setDocumentWidth("100%")
++        svg.setDocumentHeight("100%")
++
++        val k = minOf(edge, RASTER_EDGE) / maxOf(w, h)
++        val bitmap = createBitmap((w * k).roundToInt().coerceAtLeast(1), (h * k).roundToInt().coerceAtLeast(1))
++        try {
++            svg.renderToCanvas(TimedCanvas(bitmap), RectF(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat()))
++        } catch (e: StackOverflowError) {
++            throw IllegalArgumentException("SVG ссылается сам на себя", e)
++        }
++        return PicturePreview.Ready(
++            url, bitmap.asImageBitmap(), w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1),
++            vector = true, backdrop = PictureBackdrop.under(bitmap),
++        )
++    }
++
++    private fun isGzip(b: ByteArray) = b.size > 2 && b[0] == 0x1f.toByte() && b[1] == 0x8b.toByte()
++
++    private fun unzip(bytes: ByteArray, limit: Int): ByteArray = GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readBounded(limit) }
++
++    private class TimedCanvas(bitmap: Bitmap) : Canvas(bitmap) {
++        private val end = System.nanoTime() + DRAW_LIMIT_NS
++        private fun tick() = check(System.nanoTime() < end) { "SVG рисуется слишком долго" }
++        override fun save(): Int { tick(); return super.save() }
++        override fun drawPath(path: Path, paint: Paint) { tick(); super.drawPath(path, paint) }
++    }
++}
++
++/** Подложка под картинку с прозрачным фоном: чёрный логотип не должен пропадать на чёрном, белый на белом. */
++internal object PictureBackdrop {
++    const val LIGHT = 0xFFFFFFFF
++    const val DARK = 0xFF2B2C31
++    private const val GRID = 192
++
++    /** null, если прозрачности нет. [bitmap] не должен быть аппаратным. */
++    fun under(bitmap: Bitmap): Long? {
++        if (!bitmap.hasAlpha()) return null
++        val stepX = maxOf(1, bitmap.width / GRID)
++        val stepY = maxOf(1, bitmap.height / GRID)
++        var clear = 0
++        var total = 0
++        var weight = 0.0
++        var light = 0.0
++        for (y in 0 until bitmap.height step stepY) for (x in 0 until bitmap.width step stepX) {
++            val c = bitmap.getPixel(x, y)
++            val a = c ushr 24
++            total++
++            if (a < 250) clear++
++            if (a < 32) continue
++            weight += a
++            light += a * (0.299 * ((c shr 16) and 0xFF) + 0.587 * ((c shr 8) and 0xFF) + 0.114 * (c and 0xFF)) / 255.0
++        }
++        if (clear * 200 < total) return null
++        return if (weight > 0.0 && light / weight > 0.72) DARK else LIGHT
++    }
++}
++
++/** Картинка, которая уже лежит в самой странице: data: (в base64 или обычным текстом). */
++internal object InlinePicture {
++    const val MAX_CHARS = 16_000_000
++
++    class Data(val mime: String, val bytes: ByteArray)
++
++    fun parse(uri: String): Data? {
++        if (uri.length >= MAX_CHARS || !uri.startsWith("data:image/", ignoreCase = true)) return null
++        val comma = uri.indexOf(',')
++        if (comma < 0) return null
++        val head = uri.substring(5, comma)
++        val body = percentDecode(uri.substring(comma + 1))
++        val base64 = head.trimEnd().endsWith(";base64", ignoreCase = true)
++        val bytes = if (base64) runCatching { android.util.Base64.decode(body, android.util.Base64.DEFAULT) }.getOrNull() ?: return null else body
++        return Data(head.substringBefore(';').trim().lowercase(), bytes)
++    }
++
++    /** Не URLDecoder: тот превращает «+» в пробел и падает на одиночном «%». */
++    private fun percentDecode(text: String): ByteArray {
++        val raw = text.toByteArray(Charsets.UTF_8)
++        if (raw.none { it == '%'.code.toByte() }) return raw
++        val out = ByteArray(raw.size)
++        var n = 0
++        var i = 0
++        while (i < raw.size) {
++            val hi = if (raw[i] == '%'.code.toByte() && i + 2 < raw.size) Character.digit(raw[i + 1].toInt(), 16) else -1
++            val lo = if (hi >= 0) Character.digit(raw[i + 2].toInt(), 16) else -1
++            if (lo >= 0) { out[n++] = (hi * 16 + lo).toByte(); i += 3 } else out[n++] = raw[i++]
++        }
++        return out.copyOf(n)
++    }
++
++    fun extension(mime: String) = when (mime) {
++        "image/svg+xml" -> "svg"
++        "image/jpeg" -> "jpg"
++        "image/x-icon", "image/vnd.microsoft.icon" -> "ico"
++        else -> mime.substringAfter('/').filter(Char::isLetterOrDigit).take(5).ifEmpty { "png" }
++    }
++}
+diff --git a/app/src/main/java/com/hrips/browser/Tab.kt b/app/src/main/java/com/hrips/browser/Tab.kt
+index 198d50c..9ce0195 100644
+--- a/app/src/main/java/com/hrips/browser/Tab.kt
++++ b/app/src/main/java/com/hrips/browser/Tab.kt
+@@ -106,6 +106,9 @@ class Tab(
+     var parent: Tab? = null
+     var returnTo: Tab? = null
+ 
++    /** Чем искали в этой вкладке в последний раз: в нём же ищется и картинка с открытой страницы. */
++    var searchedWith: SearchEngine? = null
++
+     var fromApp = false
+ 
+     var desktopMode by mutableStateOf(desktopFor(siteKey(rawStartUrl)))
+diff --git a/app/src/main/java/com/hrips/browser/Wallpaper.kt b/app/src/main/java/com/hrips/browser/Wallpaper.kt
+index 45addf6..01d2b61 100644
+--- a/app/src/main/java/com/hrips/browser/Wallpaper.kt
++++ b/app/src/main/java/com/hrips/browser/Wallpaper.kt
+@@ -30,8 +30,6 @@ import kotlin.math.roundToInt
+ const val WALLPAPER_DEFAULT = 0
+ /** Фото, выбранное пользователем. */
+ const val WALLPAPER_CUSTOM = 1
+-/** Без обоев: фон темы. */
+-const val WALLPAPER_OFF = 2
+ 
+ /**
+  * Готовая картинка для главной. [bright] — светлая ли она там, где лежат логотип и плитки: от этого зависят
+@@ -74,8 +72,14 @@ class Wallpaper(private val context: Context) {
+ 
+     /** До 1.0.5 режима не было: есть сохранённое фото — оно, иначе стандартные обои. */
+     var mode by mutableIntStateOf(
+-        prefs.getInt(KEY_MODE, -1).takeIf { it in WALLPAPER_DEFAULT..WALLPAPER_OFF }
+-            ?: if (file.exists()) WALLPAPER_CUSTOM else WALLPAPER_DEFAULT,
++        prefs.getInt(KEY_MODE, -1).let { saved ->
++            when {
++                saved == WALLPAPER_DEFAULT || saved == WALLPAPER_CUSTOM -> saved
++                // Раньше был ещё режим 2, «Без обоев». Кто его выбрал, получает стандартные.
++                saved == -1 && file.exists() -> WALLPAPER_CUSTOM
++                else -> WALLPAPER_DEFAULT
++            }
++        },
+     )
+         private set
+ 
+@@ -114,7 +118,6 @@ class Wallpaper(private val context: Context) {
+     fun current(): WallpaperArt? {
+         val dark = isAppDark()
+         return when (mode) {
+-            WALLPAPER_OFF -> null
+             WALLPAPER_CUSTOM -> custom
+             else -> {
+                 val window = LocalWindowInfo.current.containerSize
+@@ -125,7 +128,7 @@ class Wallpaper(private val context: Context) {
+     }
+ 
+     fun select(newMode: Int) {
+-        if (newMode !in WALLPAPER_DEFAULT..WALLPAPER_OFF) return
++        if (newMode !in WALLPAPER_DEFAULT..WALLPAPER_CUSTOM) return
+         mode = newMode
+         prefs.edit().putInt(KEY_MODE, newMode).apply()
+     }
+@@ -165,9 +168,6 @@ class Wallpaper(private val context: Context) {
+         AppExecutors.tryExecute { synchronized(fileLock) { file.delete(); File(context.filesDir, "wallpaper.jpg.tmp").delete() } }
+     }
+ 
+-    /** Совместимость со старым «Убрать фон»: теперь это режим без обоев, фото пользователя не удаляется. */
+-    fun clear() = select(WALLPAPER_OFF)
+-
+     /** Маленькая копия стандартной картинки целиком — для карточки в настройках. */
+     suspend fun preview(dark: Boolean, width: Int): ImageBitmap? = withContext(Dispatchers.IO) {
+         runCatching {
+diff --git a/app/src/test/java/com/hrips/browser/SearchEnginesTest.kt b/app/src/test/java/com/hrips/browser/SearchEnginesTest.kt
+new file mode 100644
+index 0000000..d9775fb
+--- /dev/null
++++ b/app/src/test/java/com/hrips/browser/SearchEnginesTest.kt
+@@ -0,0 +1,116 @@
++package com.hrips.browser
++
++import android.content.Context
++import androidx.test.core.app.ApplicationProvider
++import org.junit.After
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Before
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.annotation.Config
++
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk = [36], application = android.app.Application::class)
++class SearchEnginesTest {
++    private val context: Context = ApplicationProvider.getApplicationContext()
++    private val prefs = context.getSharedPreferences("hrips", Context.MODE_PRIVATE)
++    private fun engine(id: String) = SearchEngines.ready(id)!!
++
++    @Before @After fun reset() {
++        prefs.edit().clear().commit()
++        SearchEngines.all = SearchEngines.standard
++        SearchEngines.current = SearchEngines.standard[0]
++    }
++
++    @Test fun oldChoiceSurvivesUpdate() {
++        prefs.edit().putString("engine", "Bing").commit()
++        Store(context)
++        assertEquals("Bing", SearchEngines.current.name)
++        assertEquals(SearchEngines.standard, SearchEngines.all)
++    }
++
++    /** Поиск ушёл из начального списка и даже из готовых, но он был основным: после обновления он на месте. */
++    @Test fun oldChoiceOutsideTheNewListSurvivesUpdate() {
++        for (id in listOf("Википедия", "Qwant", "Ответы Mail.ru")) {
++            reset()
++            prefs.edit().putString("engine", id).commit()
++            Store(context)
++            assertEquals(id, SearchEngines.current.name)
++            assertEquals(SearchEngines.standard.map { it.id } + id, SearchEngines.all.map { it.id })
++            SearchEngines.all = SearchEngines.standard
++            val again = Store(context)
++            assertEquals(id, SearchEngines.current.name)
++            again.removeEngine(SearchEngines.current)
++            Store(context)
++            assertEquals(SearchEngines.standard, SearchEngines.all)
++        }
++    }
++
++    @Test fun baseListIsShort() {
++        assertEquals(listOf("Яндекс", "Google", "Bing", "DuckDuckGo"), SearchEngines.standard.map { it.name })
++        assertEquals("YouTube", SearchEngines.extra.first().name)
++    }
++
++    @Test fun customEngineIsSavedEditedAndRemoved() {
++        val store = Store(context)
++        val mine = store.addEngine("Кулинария", "https://eda.ru/s?q=%s")
++        store.setSearchEngine(mine)
++        store.editEngine(mine, "Еда", "https://eda.ru/find/%s")
++        assertEquals("https://eda.ru/find/%D0%B1%D0%BE%D1%80%D1%89%20c%2B%2B", SearchEngines.current.searchUrl("борщ c++"))
++
++        SearchEngines.all = SearchEngines.standard
++        val again = Store(context)
++        assertEquals("Еда", SearchEngines.current.name)
++        assertEquals(mine.id, SearchEngines.all.last().id)
++
++        val undo = again.removeEngine(SearchEngines.current)!!
++        assertEquals("Яндекс", SearchEngines.current.name)
++        assertNull(SearchEngines.byId(mine.id))
++        undo()
++        assertEquals("Еда", SearchEngines.current.name)
++    }
++
++    @Test fun lastEngineStaysAndPhotoSearchWorksWithoutGoogle() {
++        val store = Store(context)
++        SearchEngines.standard.dropLast(1).forEach { assertNotNull(store.removeEngine(it)) }
++        assertNull(store.removeEngine(SearchEngines.all.single()))
++        Store(context)
++        assertEquals("DuckDuckGo", SearchEngines.current.name)
++        assertEquals("Google", ImageSearch.effectiveEngine(SearchEngines.current).name)
++    }
++
++    @Test fun brokenListFallsBack() {
++        for (bad in listOf("", "[]", "{", "[\"Нет такого\"]", "[{\"id\":\"x\",\"n\":\"X\",\"u\":\"javascript:%s\"}]")) assertEquals(SearchEngines.standard, enginesFromJson(bad))
++    }
++
++    @Test fun pageShowsTheEngineItWasFoundWith() {
++        SearchEngines.standard.forEach { e ->
++            val (found, q) = parseSearch(e.searchUrl("рецепт борща"))!!
++            assertEquals(e.name, found.name)
++            assertEquals("рецепт борща", q)
++        }
++        SearchEngines.all = SearchEngines.standard + SearchEngines.extra
++        assertEquals("Википедия", parseSearch("https://ru.m.wikipedia.org/w/index.php?search=x")!!.first.name)
++        SearchEngines.extra.forEach { e ->
++            val (found, q) = parseSearch(e.searchUrl("c++ панда"))!!
++            assertEquals(e.name, found.name)
++            assertEquals("c++ панда", q)
++        }
++        assertEquals("Яндекс", parseSearch("https://yandex.ru/search/?text=x&lr=213")!!.first.name)
++    }
++
++    @Test fun pictureGoesToTheGivenEngine() {
++        val picture = "https://site.ru/a.jpg?w=1&h=2"
++        assertTrue(ImageSearch.byUrl(engine("Яндекс"), picture).startsWith("https://yandex.ru/images/search?rpt=imageview&url=https%3A%2F%2Fsite.ru"))
++        assertTrue(ImageSearch.byUrl(engine("Bing"), picture).startsWith("https://www.bing.com/images/"))
++        assertTrue(ImageSearch.byUrl(engine("Google"), picture).startsWith("https://lens.google.com/"))
++        assertTrue(ImageSearch.byUrl(engine("DuckDuckGo"), picture).startsWith("https://lens.google.com/"))
++        assertTrue(ImageSearch.supports(customEngine("c", "Мой Яндекс", "https://yandex.ru/search/?lr=2&text=%s")))
++        assertFalse(ImageSearch.supports(engine("Маркет")))
++    }
++}
+diff --git a/app/src/test/java/com/hrips/browser/SearchTemplatesTest.kt b/app/src/test/java/com/hrips/browser/SearchTemplatesTest.kt
+new file mode 100644
+index 0000000..d3c9e7b
+--- /dev/null
++++ b/app/src/test/java/com/hrips/browser/SearchTemplatesTest.kt
+@@ -0,0 +1,45 @@
++package com.hrips.browser
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class SearchTemplatesTest {
++    private fun ok(raw: String) = checkTemplate(raw) as TemplateCheck.Ready
++    private fun wrong(raw: String) = assertTrue(raw, checkTemplate(raw) is TemplateCheck.Wrong)
++
++    @Test fun placeholderIsKept() {
++        assertEquals(TemplateCheck.Ready("https://site.ru/s?q=%s&x=1", "site.ru", null), checkTemplate(" https://site.ru/s?q=%s&x=1 "))
++        assertEquals("https://site.ru/find/%s", ok("site.ru/find/%s").template)
++        assertEquals("https://site.ru/?q=%s", ok("https://site.ru/?q={searchTerms}").template)
++        assertEquals("http://192.168.1.5:8080/search?q=%s", ok("192.168.1.5:8080/search?q=%s").template)
++    }
++
++    @Test fun queryPlaceIsFoundInResultsAddress() {
++        assertEquals(TemplateCheck.Ready("https://www.youtube.com/results?search_query=%s", "www.youtube.com", "search_query"), checkTemplate("https://www.youtube.com/results?search_query=panda"))
++        assertEquals("https://site.ru/s?page=2&q=%s", ok("https://site.ru/s?page=2&q=%D0%BF%D0%B0%D0%BD%D0%B4%D0%B0#top").template)
++        assertEquals("https://site.ru/s?slovo=%s", ok("https://site.ru/s?slovo=тест").template)
++    }
++
++    @Test fun badAddressesAreExplained() {
++        listOf("", "просто слова", "https://site.ru", "https://site.ru/search?q=", "https://site.ru/s?a=1&b=2", "https://%s.site.ru/", "ftp://site.ru/?q=%s", "javascript:alert(%s)", "file:///sdcard/%s").forEach(::wrong)
++    }
++
++    @Test fun queryIsReadBack() {
++        assertEquals("рецепт борща", queryFromUrl("https://site.ru/s?q=%s", "https://www.site.ru/s?x=1&q=%D1%80%D0%B5%D1%86%D0%B5%D0%BF%D1%82+%D0%B1%D0%BE%D1%80%D1%89%D0%B0"))
++        assertEquals("c++", queryFromUrl("https://site.ru/find/%s", "https://site.ru/find/c++"))
++        assertEquals("panda", queryFromUrl("https://site.ru/s?q=site:x.ru%20%s", "https://site.ru/s?q=site:x.ru%20panda"))
++        assertEquals("panda", queryFromUrl("https://www.youtube.com/results?search_query=%s", "https://m.youtube.com/results?search_query=panda"))
++        assertNull(queryFromUrl("https://site.ru/s?q=%s", "https://site.ru/other?q=x"))
++        assertNull(queryFromUrl("https://site.ru/s?q=%s", "https://evil.ru/s?q=x"))
++        assertNull(queryFromUrl("https://site.ru/s?q=%s", "https://site.ru/s?q="))
++        assertNull(queryFromUrl("https://site.ru/%s", "https://site.ru/a/b"))
++    }
++
++    @Test fun nameComesFromHost() {
++        assertEquals("Rutube", nameFromHost("www.rutube.ru"))
++        assertEquals("Brave", nameFromHost("search.brave.com"))
++        assertEquals("192.168.1.5", nameFromHost("192.168.1.5"))
++    }
++}
+diff --git a/app/src/test/java/com/hrips/browser/SvgPictureTest.kt b/app/src/test/java/com/hrips/browser/SvgPictureTest.kt
+new file mode 100644
+index 0000000..a443dac
+--- /dev/null
++++ b/app/src/test/java/com/hrips/browser/SvgPictureTest.kt
+@@ -0,0 +1,94 @@
++package com.hrips.browser
++
++import java.io.ByteArrayOutputStream
++import java.io.File
++import java.util.zip.GZIPOutputStream
++import org.junit.Assert.*
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.annotation.Config
++import org.robolectric.annotation.GraphicsMode
++import androidx.compose.ui.graphics.asAndroidBitmap
++
++@RunWith(RobolectricTestRunner::class)
++@GraphicsMode(GraphicsMode.Mode.NATIVE)
++@Config(sdk = [36])
++class SvgPictureTest {
++    private fun decode(text: String) = PictureLoader.decode("https://a.example/x.svg", text.toByteArray(), PictureSource.MAX_EDGE)
++    private fun svg(attrs: String, body: String) = """<svg xmlns="http://www.w3.org/2000/svg" $attrs>$body</svg>"""
++    private fun PicturePreview.Ready.at(x: Float, y: Float) = bitmap.asAndroidBitmap().let { it.getPixel((it.width * x).toInt(), (it.height * y).toInt()) }
++
++    @Test fun drawsAtScreenResolutionButReportsDeclaredSize() {
++        val p = decode(svg("""width="24" height="12"""", """<rect width="12" height="12" fill="#f00"/><rect x="12" width="12" height="12" fill="#00f"/>"""))
++        assertEquals("SVG · 24 × 12", p.resolution)
++        assertEquals(SvgPicture.RASTER_EDGE, p.bitmap.width)
++        assertEquals(SvgPicture.RASTER_EDGE / 2, p.bitmap.height)
++        assertEquals(0xffff0000.toInt(), p.at(0.25f, 0.5f))
++        assertEquals(0xff0000ff.toInt(), p.at(0.75f, 0.5f))
++        assertNull(p.backdrop)
++    }
++
++    @Test fun sizeFallsBackToViewBoxAndThenToThePageDefault() {
++        assertEquals("SVG · 80 × 40", decode(svg("""viewBox="0 0 80 40"""", "")).resolution)
++        assertEquals("SVG · 80 × 40", decode(svg("""width="100%" height="100%" viewBox="0 0 80 40"""", "")).resolution)
++        assertEquals("SVG · 20 × 10", decode(svg("""width="20" viewBox="0 0 80 40"""", "")).resolution)
++        assertEquals("SVG · 300 × 150", decode(svg("", "")).resolution)
++    }
++
++    @Test fun recognisesPrologCommentsAndGzip() {
++        val plain = "\uFEFF<?xml version=\"1.0\"?>\n<!-- Generator: ${"x".repeat(5000)} -->\n" + svg("""width="4" height="4"""", "<circle r=\"9\"/>")
++        assertTrue(SvgPicture.matches(plain.toByteArray()))
++        assertFalse(SvgPicture.matches("<html><body>404</body></html>".toByteArray()))
++        assertFalse(SvgPicture.matches("svg".toByteArray()))
++        val zip = ByteArrayOutputStream().also { o -> GZIPOutputStream(o).use { it.write(svg("""width="4" height="4"""", "<rect width=\"4\" height=\"4\"/>").toByteArray()) } }.toByteArray()
++        assertEquals("SVG · 4 × 4", PictureLoader.decode("z", zip, 4096).resolution)
++    }
++
++    @Test fun transparentPicturesGetAContrastingBackdrop() {
++        fun icon(color: String) = decode(svg("""viewBox="0 0 24 24"""", """<circle cx="12" cy="12" r="8" fill="$color"/>""")).backdrop
++        assertEquals(PictureBackdrop.LIGHT, icon("#000"))
++        assertEquals(PictureBackdrop.LIGHT, icon("#c2185b"))
++        assertEquals(PictureBackdrop.DARK, icon("#fff"))
++    }
++
++    @Test fun hostileFilesFailInsteadOfHanging() {
++        val bomb = """<!DOCTYPE svg [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;">]>""" + svg("""width="4" height="4"""", "<text>&b;</text>")
++        assertTrue(runCatching { decode(bomb) }.isFailure)
++        val loop = svg("""width="4" height="4"""", """<g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g>""")
++        runCatching { decode(loop) } // терпимо и то и другое, главное не упасть и не зависнуть
++        val uses = (1..40).joinToString("") { """<g id="g$it"><use href="#g${it - 1}"/><use href="#g${it - 1}"/></g>""" }
++        val started = System.nanoTime()
++        runCatching { decode(svg("""width="4" height="4"""", """<rect id="g0" width="1" height="1"/>$uses""")) }
++        assertTrue((System.nanoTime() - started) / 1e9 < 30)
++        assertTrue(runCatching { decode(svg("""width="4" height="4"""", "<rect")) }.isFailure)
++    }
++
++    @Test fun illustratorEntitiesStillOpen() {
++        val ai = """<!DOCTYPE svg [<!ENTITY ns_extend "http://ns.adobe.com/Extensibility/1.0/">]>""" +
++            """<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="&ns_extend;" width="9" height="9"><rect width="9" height="9" fill="#0f0"/></svg>"""
++        assertEquals(0xff00ff00.toInt(), decode(ai).at(0.5f, 0.5f))
++    }
++
++    @Test fun inlineAddressesInEveryForm() {
++        val xml = svg("""width="8" height="8"""", "<path d='M0 0h8+0v8z'/>")
++        val encoded = "data:image/svg+xml;utf8," + xml.replace("<", "%3C").replace(">", "%3E").replace("\"", "%22")
++        assertEquals(xml, String(InlinePicture.parse(encoded)!!.bytes))
++        assertEquals(xml, String(InlinePicture.parse("data:image/svg+xml,$xml")!!.bytes))
++        val base64 = java.util.Base64.getEncoder().encodeToString(xml.toByteArray())
++        assertEquals(xml, String(InlinePicture.parse("data:image/svg+xml;charset=utf-8;base64,${base64.replace("=", "%3D")}")!!.bytes))
++        assertEquals("svg", InlinePicture.extension(InlinePicture.parse(encoded)!!.mime))
++        assertNull(InlinePicture.parse("data:text/html,hi"))
++        assertEquals("100% a", String(InlinePicture.parse("data:image/png,100% a")!!.bytes))
++    }
++
++    /** Файлы из папки в HRIPS_SVG_DIR рисуются в PNG рядом: глазами сверить с браузером. */
++    @Test fun realFiles() {
++        val dir = System.getenv("HRIPS_SVG_DIR")?.let(::File) ?: return
++        dir.listFiles { f -> f.extension == "svg" }!!.forEach { f ->
++            val p = PictureLoader.decode(f.name, f.readBytes(), 640)
++            println("${f.name}: ${p.resolution} backdrop=${p.backdrop?.toString(16)}")
++            File(dir, f.name + ".png").outputStream().use { p.bitmap.asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
++        }
++    }
++}
+diff --git a/app/src/test/java/com/hrips/browser/screens/SearchEngineScreens.kt b/app/src/test/java/com/hrips/browser/screens/SearchEngineScreens.kt
+new file mode 100644
+index 0000000..dd18e64
+--- /dev/null
++++ b/app/src/test/java/com/hrips/browser/screens/SearchEngineScreens.kt
+@@ -0,0 +1,198 @@
++package com.hrips.browser.screens
++
++import android.content.ClipData
++import android.content.ClipboardManager
++import androidx.compose.ui.test.hasSetTextAction
++import androidx.compose.ui.test.onNodeWithText
++import androidx.compose.ui.test.performScrollTo
++import androidx.compose.ui.test.performTextReplacement
++import com.hrips.browser.ContextInfo
++import com.hrips.browser.SearchEngines
++import org.junit.After
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.mozilla.geckoview.GeckoSession.ContentDelegate.ContextElement
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.annotation.Config
++import org.robolectric.annotation.GraphicsMode
++
++/** Источники поиска: меню выбора, настройки, добавление, правка, удаление и поиск картинки в выбранном сейчас поиске. */
++abstract class SearchEngineScreens(device: String, private val wide: Boolean) : Tour(device) {
++    @After fun forget() {
++        SearchEngines.all = SearchEngines.standard
++        SearchEngines.current = SearchEngines.standard[0]
++    }
++
++    /** Значки сайтов догружаются из сети; без неё остаются буквы на цветном круге. */
++    private fun icons() { repeat(12) { Thread.sleep(500); settle() } }
++
++    private fun picker() { click("Поисковая система", desc = true) }
++
++    private fun openPicker() {
++        // На планшете выбор живёт в открытом поиске, на телефоне виден сразу в нижней панели.
++        if (!has("Поисковая система", desc = true)) click(if (wide) "Искать или задать вопрос" else "Поиск")
++        picker()
++    }
++
++    private fun settings() {
++        openPicker()
++        click("Настроить поиск")
++        check(has("Готовые поиски") && has("Свой поиск"))
++    }
++
++    private fun type(field: Int, text: String) {
++        val nodes = compose.onAllNodes(hasSetTextAction())
++        val count = nodes.fetchSemanticsNodes().size
++        nodes[count - 2 + field].performTextReplacement(text)
++        settle()
++    }
++
++    private fun holdPicture() {
++        val tab = browser.current
++        browser.contextMenu = ContextInfo(null, "https://habrastorage.org/cover.png", ContextElement.TYPE_IMAGE, null, "Обложка статьи", tab.url)
++        settle()
++    }
++
++    @Test fun menu() { start(); openPicker(); icons(); shot("engines_menu") }
++
++    @Test fun menuDark() {
++        start(dark = true) { b -> listOf("YouTube", "Википедия").forEach { b.store.addEngine(SearchEngines.ready(it)!!) } }
++        openPicker(); icons(); shot("engines_menu_dark")
++    }
++
++    @Test fun page() { start(); settings(); icons(); shot("engines_settings") }
++
++    @Test fun pageDark() { start(dark = true); settings(); icons(); shot("engines_settings_dark") }
++
++    @Test fun addReady() {
++        start()
++        settings()
++        click("Готовые поиски")
++        check(!has("Qwant") && !has("Ответы Mail.ru"))
++        click("YouTube")
++        click("Википедия")
++        check(SearchEngines.byId("YouTube") != null && SearchEngines.byId("Википедия") != null)
++        icons()
++        shot("engines_add")
++        click("Википедия")
++        check(SearchEngines.byId("Википедия") == null)
++    }
++
++    @Test fun addReadyDark() { start(dark = true); settings(); click("Готовые поиски"); click("YouTube"); icons(); shot("engines_add_dark") }
++
++    @Test fun addCustomThenEditAndRemove() {
++        start()
++        settings()
++        click("Свой поиск")
++        shot("engines_guide")
++        click("Не получается?")
++        compose.onNodeWithText("Такой сайт не передаёт", substring = true).performScrollTo()
++        shot("engines_guide_help")
++        click("Не получается?")
++        type(0, "https://eda.ru/recepty")
++        check(has("Не видно, куда подставлять запрос"))
++        shot("engines_guide_error")
++        click("Стереть адрес", desc = true)
++        app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", "https://eda.ru/recipesearch?q=борщ"))
++        click("Вставить")
++        type(1, "Рецепты")
++        check(has("ваш запрос"))
++        shot("engines_guide_done")
++        click("Добавить")
++        val mine = SearchEngines.all.last()
++        check(mine.name == "Рецепты" && mine.template == "https://eda.ru/recipesearch?q=%s") { mine.template }
++        click("Сделать основным")
++        check(SearchEngines.current.id == mine.id)
++        check(has("поиска по фото нет"))
++
++        icons()
++        click("Действия: Рецепты", desc = true)
++        shot("engines_actions")
++        click("Изменить")
++        type(1, "Кулинария")
++        shot("engines_edit")
++        click("Сохранить")
++        check(SearchEngines.byId(mine.id)!!.name == "Кулинария")
++
++        click("Действия: Bing", desc = true)
++        click("Удалить")
++        check(SearchEngines.byId("Bing") == null)
++        click("Отменить")
++        check(SearchEngines.byId("Bing") != null)
++        click("Действия: Кулинария", desc = true)
++        click("Удалить")
++        check(SearchEngines.byId(mine.id) == null)
++    }
++
++    @Test fun guideDark() { start(dark = true); settings(); click("Свой поиск"); shot("engines_guide_dark") }
++
++    /** Запросы удаляются только после подтверждения, и в настройках, и в строке поиска. */
++    @Test fun clearingSearchesAsksFirst() {
++        start()
++        settings()
++        click("Очистить историю поиска")
++        check(has("Очистить историю поиска?") && app.store.searches.size == 3)
++        icons()
++        shot("searches_clear")
++        click("Отмена")
++        check(app.store.searches.size == 3)
++        click("Очистить историю поиска")
++        click("Очистить")
++        check(app.store.searches.isEmpty())
++    }
++
++    @Test fun clearingSearchesFromPanelAsksFirst() {
++        start()
++        click(if (wide) "Искать или задать вопрос" else "Поиск")
++        click("Очистить все")
++        check(app.store.searches.size == 3)
++        icons()
++        shot("searches_clear_panel")
++        click("Отмена")
++        check(app.store.searches.size == 3)
++        click("Очистить все")
++        click("Очистить")
++        check(app.store.searches.isEmpty())
++    }
++
++    /** Основной поиск Яндекс, а картинка ищется там, где выбрано сейчас. */
++    @Test fun pictureUsesChosenEngine() {
++        start()
++        check(SearchEngines.current.name == "Яндекс")
++        openPicker()
++        click("Bing")
++        pickedPicture("Bing", "https://www.bing.com/images/")
++    }
++
++    @Test fun pictureFollowsTheSearchThePageCameFrom() {
++        start { pageTab("https://www.google.com/search?q=panda", "panda - Google") }
++        compose.runOnIdle { browser.current.apply { url = "https://habr.com/ru/articles/"; title = "Статьи / Хабр" } }
++        settle()
++        holdPicture()
++        check(has("Lens"))
++        icons()
++        shot("engines_picture")
++        click("Lens")
++        check(browser.tabs.any { it.url.startsWith("https://lens.google.com/") }) { browser.tabs.map { it.url } }
++    }
++
++    private fun pickedPicture(label: String, prefix: String) {
++        compose.runOnIdle { browser.current.apply { home = false; url = "https://habr.com/ru/articles/"; title = "Статьи / Хабр" } }
++        settle()
++        holdPicture()
++        check(has(label))
++        click(label)
++        check(browser.tabs.any { it.url.startsWith(prefix) }) { browser.tabs.map { it.url } }
++        check(SearchEngines.current.name == "Яндекс")
++    }
++}
++
++@RunWith(RobolectricTestRunner::class)
++@GraphicsMode(GraphicsMode.Mode.NATIVE)
++@Config(sdk = [36], qualifiers = "ru-rRU-w411dp-h914dp-normal-long-notround-any-420dpi-keyshidden-nonav")
++class PhoneSearchEngineScreens : SearchEngineScreens("phone", wide = false)
++
++@RunWith(RobolectricTestRunner::class)
++@GraphicsMode(GraphicsMode.Mode.NATIVE)
++@Config(sdk = [36], qualifiers = "ru-rRU-w1280dp-h800dp-xlarge-long-notround-any-240dpi-keyshidden-nonav")
++class TabletSearchEngineScreens : SearchEngineScreens("tablet", wide = true)
+diff --git a/app/src/test/java/com/hrips/browser/screens/SvgScreens.kt b/app/src/test/java/com/hrips/browser/screens/SvgScreens.kt
+new file mode 100644
+index 0000000..6dade1f
+--- /dev/null
++++ b/app/src/test/java/com/hrips/browser/screens/SvgScreens.kt
+@@ -0,0 +1,92 @@
++package com.hrips.browser.screens
++
++import android.net.Uri
++import androidx.compose.ui.test.assertIsDisplayed
++import androidx.compose.ui.test.onNodeWithContentDescription
++import androidx.compose.ui.test.onNodeWithText
++import androidx.compose.ui.test.performClick
++import com.hrips.browser.Browser
++import com.hrips.browser.ContextInfo
++import io.mockk.every
++import io.mockk.mockk
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.mozilla.geckoview.GeckoResult
++import org.mozilla.geckoview.GeckoSession
++import org.mozilla.geckoview.GeckoSession.ContentDelegate.ContextElement
++import org.mozilla.geckoview.GeckoWebExecutor
++import org.mozilla.geckoview.WebRequest
++import org.mozilla.geckoview.WebResponse
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.annotation.Config
++import org.robolectric.annotation.GraphicsMode
++
++/** Удержание SVG: сеть подменена файлом из ресурсов, загрузка, декодер и меню настоящие. */
++@RunWith(RobolectricTestRunner::class)
++@GraphicsMode(GraphicsMode.Mode.NATIVE)
++@Config(sdk = [36], qualifiers = "ru-rRU-w411dp-h914dp-normal-long-notround-any-420dpi-keyshidden-nonav")
++class SvgScreens : Tour("phone") {
++    private val icon = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>"""
++
++    private fun field(target: Any, name: String) = target.javaClass.getDeclaredField(name).apply { isAccessible = true }
++
++    private fun serve(b: Browser, bytes: ByteArray, type: String, signedIn: Boolean = false) {
++        val executor = mockk<GeckoWebExecutor>(relaxed = true)
++        every { executor.fetch(any<WebRequest>(), any()) } answers {
++            val request = firstArg<WebRequest>()
++            val anonymous = secondArg<Int>() == GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS
++            val status = if (signedIn && anonymous) 403 else 200
++            GeckoResult.fromValue(WebResponse.Builder(request.uri).statusCode(status).header("Content-Type", type).body(bytes.inputStream()).build())
++        }
++        val engine = field(b, "engine").get(b)!!
++        field(engine, "executor\$delegate").set(engine, lazyOf(executor))
++    }
++
++    private fun hold(b: Browser, page: String, src: String, alt: String) {
++        val tab = pageTab(page, alt)
++        setState(tab, "boundSession", mockk<GeckoSession>(relaxed = true))
++        b.contextMenu = ContextInfo(null, src, ContextElement.TYPE_IMAGE, null, alt, page)
++    }
++
++    private fun loaded(text: String) {
++        repeat(60) { if (!has(text)) { Thread.sleep(100); settle() } }
++        check(has(text)) { "нет «$text»" }
++    }
++
++    @Test fun svgFromSite() {
++        val bytes = requireNotNull(javaClass.getResourceAsStream("/picture.svg")).use { it.readBytes() }
++        start { b ->
++            serve(b, bytes, "image/svg+xml")
++            hold(b, "https://example.org/pandas", "https://example.org/panda.svg", "Панда в бамбуке")
++        }
++        loaded("SVG · 640 × 480")
++        check(has("Сохранить") && has("Копировать"))
++        shot("svg_menu")
++        compose.onNodeWithContentDescription("Панда в бамбуке", substring = true).performClick()
++        settle()
++        compose.onNodeWithContentDescription("К действиям").assertIsDisplayed()
++        shot("svg_viewer")
++    }
++
++    @Test fun svgBehindSignInAndWrongType() {
++        val bytes = requireNotNull(javaClass.getResourceAsStream("/picture.svg")).use { it.readBytes() }
++        start { b ->
++            serve(b, bytes, "text/plain", signedIn = true)
++            hold(b, "https://example.org/private", "https://example.org/panda.svg", "Панда")
++        }
++        loaded("SVG · 640 × 480")
++    }
++
++    @Test fun blackInlineIconStaysVisibleInDarkTheme() {
++        start(dark = true) { b -> hold(b, "https://example.org/icons", "data:image/svg+xml," + Uri.encode(icon), "Камера") }
++        loaded("SVG · 24 × 24")
++        check(has("Сохранить") && !has("Адрес"))
++        shot("svg_icon_dark")
++        click("Сохранить")
++        settle()
++        compose.runOnIdle {
++            val p = browser.downloads.pending.single()
++            check(p.name.endsWith(".svg") && p.mime == "image/svg+xml") { "${p.name} ${p.mime}" }
++        }
++    }
++}
+diff --git a/app/src/test/java/com/hrips/browser/screens/WallpaperScreens.kt b/app/src/test/java/com/hrips/browser/screens/WallpaperScreens.kt
+new file mode 100644
+index 0000000..5a07879
+--- /dev/null
++++ b/app/src/test/java/com/hrips/browser/screens/WallpaperScreens.kt
+@@ -0,0 +1,50 @@
++package com.hrips.browser.screens
++
++import android.graphics.BitmapFactory
++import androidx.compose.ui.graphics.asImageBitmap
++import androidx.compose.ui.test.onAllNodesWithText
++import androidx.compose.ui.test.performScrollTo
++import com.hrips.browser.WALLPAPER_CUSTOM
++import com.hrips.browser.WallpaperArt
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.annotation.Config
++import org.robolectric.annotation.GraphicsMode
++
++/** Карточка «Обои» во «Внешнем виде»: без фото, со своим фото, светлая и тёмная тема. */
++abstract class WallpaperScreens(device: String, private val wide: Boolean) : Tour(device) {
++    private fun look(dark: Boolean, photo: Boolean = false, seed: Int? = null) {
++        start(dark = dark) { b -> seed?.let(b.store::updateThemeSeed) }
++        if (photo) {
++            val bytes = requireNotNull(javaClass.getResourceAsStream("/glass-cover.jpg")).use { it.readBytes() }
++            setState(app.wallpaper, "custom", WallpaperArt(BitmapFactory.decodeByteArray(bytes, 0, bytes.size).asImageBitmap(), bright = false))
++            app.wallpaper.select(WALLPAPER_CUSTOM)
++        }
++        if (wide) click("Инструменты", desc = true) else click("Меню", desc = true)
++        click("Настройки")
++        click("Внешний вид")
++        check(!has("Без обоев"))
++        // Прокрутка чуть дальше карточки, чтобы она была на экране целиком.
++        compose.onAllNodesWithText("Размер значков", useUnmergedTree = true)[0].performScrollTo()
++        Thread.sleep(1500)
++        settle()
++    }
++
++    @Test fun light() { look(dark = false); shot("wallpaper_light") }
++    @Test fun dark() { look(dark = true); shot("wallpaper_dark") }
++    /** Плитка «Своё фото» следует за цветом темы. */
++    @Test fun green() { look(dark = false, seed = 0xFF3C7A3F.toInt()); shot("wallpaper_green") }
++    @Test fun orangeDark() { look(dark = true, seed = 0xFFC9622A.toInt()); shot("wallpaper_orange_dark") }
++    @Test fun photo() { look(dark = false, photo = true); shot("wallpaper_photo") }
++}
++
++@RunWith(RobolectricTestRunner::class)
++@GraphicsMode(GraphicsMode.Mode.NATIVE)
++@Config(sdk = [36], qualifiers = "ru-rRU-w411dp-h914dp-normal-long-notround-any-420dpi-keyshidden-nonav")
++class PhoneWallpaperScreens : WallpaperScreens("phone", wide = false)
++
++@RunWith(RobolectricTestRunner::class)
++@GraphicsMode(GraphicsMode.Mode.NATIVE)
++@Config(sdk = [36], qualifiers = "ru-rRU-w1280dp-h800dp-xlarge-long-notround-any-240dpi-keyshidden-nonav")
++class TabletWallpaperScreens : WallpaperScreens("tablet", wide = true)
+diff --git a/app/src/test/resources/picture.svg b/app/src/test/resources/picture.svg
+new file mode 100644
+index 0000000..1d30d9a
+--- /dev/null
++++ b/app/src/test/resources/picture.svg
+@@ -0,0 +1,23 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" width="640" height="480">
++  <defs>
++    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7cc6ff"/><stop offset="1" stop-color="#fff1d6"/></linearGradient>
++    <clipPath id="frame"><rect width="640" height="480"/></clipPath>
++    <g id="cane"><path d="M0 0V-300" stroke="#3f8f4f" stroke-width="16"/><path d="M-9 -80H9M-9 -160H9M-9 -240H9" stroke="#2c6b3a" stroke-width="5"/><path d="M4 -170q50 -40 90 -22q-34 34 -90 22zM-4 -90q-48 -42 -88 -26q32 36 88 26z" fill="#58b368"/></g>
++  </defs>
++  <g clip-path="url(#frame)">
++    <rect width="640" height="480" fill="url(#sky)"/>
++    <circle cx="520" cy="96" r="44" fill="#ffd166"/>
++    <path d="M0 330q150 -110 320 -20t320 -30v200H0z" fill="#a7d99b"/>
++    <path d="M0 390q200 -70 640 0v90H0z" fill="#6fbf73"/>
++    <use href="#cane" x="84" y="440"/><use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#cane" x="566" y="450"/>
++    <g transform="translate(320 300)">
++      <ellipse cy="110" rx="118" ry="104" fill="#fff"/><path d="M-112 78q-6 90 58 112q-6 -86 -58 -112zM112 78q6 90 -58 112q6 -86 58 -112z" fill="#22252d"/>
++      <circle cx="-84" cy="-112" r="34" fill="#22252d"/><circle cx="84" cy="-112" r="34" fill="#22252d"/>
++      <ellipse cy="-42" rx="118" ry="98" fill="#fff"/>
++      <ellipse cx="-46" cy="-44" rx="28" ry="34" transform="rotate(24 -46 -44)" fill="#22252d"/><ellipse cx="46" cy="-44" rx="28" ry="34" transform="rotate(-24 46 -44)" fill="#22252d"/>
++      <circle cx="-42" cy="-48" r="9" fill="#fff"/><circle cx="42" cy="-48" r="9" fill="#fff"/>
++      <ellipse cy="-6" rx="15" ry="10" fill="#22252d"/><path d="M-20 12q20 20 40 0" fill="none" stroke="#22252d" stroke-width="6" stroke-linecap="round"/>
++    </g>
++  </g>
++</svg>
