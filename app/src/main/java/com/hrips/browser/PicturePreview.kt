@@ -5,7 +5,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.core.Animatable
 import android.graphics.ImageDecoder
 import android.os.SystemClock
-import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -76,9 +75,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal sealed interface PicturePreview {
     data object Loading : PicturePreview
     data object Absent : PicturePreview
-    class Ready(val url: String, val bitmap: ImageBitmap, val width: Int, val height: Int) : PicturePreview {
-        val resolution = "$width × $height"
-        val pixels get() = width.toLong() * height
+    /**
+     * [width]×[height] — размер из файла. [vector] — SVG: чётче любого растра. [backdrop] — цвет под прозрачным фоном.
+     * [inline] — сам файл, если он лежал в странице (data:, blob:) и по адресу его второй раз не скачать.
+     */
+    class Ready(
+        val url: String, val bitmap: ImageBitmap, val width: Int, val height: Int,
+        val vector: Boolean = false, val backdrop: Long? = null, val inline: InlinePicture.Data? = null,
+    ) : PicturePreview {
+        val resolution = if (vector) "SVG · $width × $height" else "$width × $height"
+        val pixels get() = if (vector) Long.MAX_VALUE else width.toLong() * height
+        /** Точек в длинной стороне, до которых есть смысл увеличивать. */
+        val detail get() = if (vector) maxOf(bitmap.width, bitmap.height) else maxOf(width, height)
     }
 }
 
@@ -95,18 +103,17 @@ internal object PictureLoader {
         val media = info.srcUri ?: return onUpdate(PicturePreview.Absent)
         val target = edge.coerceIn(1024, PictureSource.MAX_EDGE)
         if (media.startsWith("data:image/", ignoreCase = true)) {
-            val decoded = withContext(Dispatchers.Default) {
-                runCatching {
-                    require(media.length < 16_000_000 && media.substringBefore(',').endsWith(";base64", true))
-                    decode(media, Base64.decode(media.substringAfter(','), Base64.DEFAULT), PictureSource.MAX_EDGE)
-                }.getOrNull()
-            }
-            return onUpdate(decoded ?: PicturePreview.Absent)
+            return onUpdate(decodeInline(media, media) ?: PicturePreview.Absent)
         }
         // Private tabs never fetch a speculative preview. No app-managed thumbnail cache.
         if (tab.isPrivate) return onUpdate(PicturePreview.Absent)
         val page = tab.url
         val session = tab.sessionIfCreated ?: return onUpdate(PicturePreview.Absent)
+        if (media.startsWith("blob:", ignoreCase = true)) {
+            // Такой адрес живёт только внутри страницы: содержимое передаёт её скрипт.
+            val data = PictureHints.take(session, tab.id, page, media, loading = false, wait = 2_500L)?.data
+            return onUpdate(data?.let { decodeInline(media, it) } ?: PicturePreview.Absent)
+        }
         val hint = PictureHints.take(session, tab.id, page, media, tab.loading)
         val candidates = PictureSource.candidates(page, media, info.linkUri, hint, SystemClock.elapsedRealtime(), tab.isPrivate)
         if (candidates.isEmpty()) return onUpdate(PicturePreview.Absent)
@@ -120,12 +127,12 @@ internal object PictureLoader {
                 onUpdate(photo)
             }
         }
-        val read: suspend (String, Long) -> PicturePreview.Ready? = read@{ url, budget ->
-            if (!active()) return@read null
+        suspend fun get(url: String, budget: Long, anonymous: Boolean): PicturePreview.Ready? {
+            if (!active()) return null
             // Bound network stalls, not time spent decoding a valid large photo on a slow CPU.
-            val bytes = withTimeoutOrNull(budget) { fetch(browser, url, page) } ?: return@read null
-            if (!active()) return@read null
-            withContext(Dispatchers.Default) {
+            val bytes = withTimeoutOrNull(budget) { fetch(browser, url, page, anonymous) } ?: return null
+            if (!active()) return null
+            return withContext(Dispatchers.Default) {
                 try {
                     decode(url, bytes, PictureSource.MAX_EDGE)
                 } catch (_: Exception) {
@@ -135,11 +142,13 @@ internal object PictureLoader {
                 }
             }
         }
+        val read: suspend (String, Long) -> PicturePreview.Ready? = { url, budget -> get(url, budget, anonymous = true) }
         coroutineScope {
             val held = candidates.last()
             val variants = candidates.dropLast(1)
             // The held file is usually cached and small: show it at once while the originals download.
-            launch { offer(read(held, 6_000L)) }
+            // Behind a sign-in it needs the cookies the page itself used; only this exact address ever gets them.
+            launch { offer(read(held, 6_000L) ?: get(held, 6_000L, anonymous = false)) }
             if (variants.isNotEmpty()) {
                 launch { choose(variants, target, hint?.naturalSide ?: 0, onBest = ::offer, read = read) }
             }
@@ -161,7 +170,7 @@ internal object PictureLoader {
             if (previous != null) {
                 val side = maxOf(previous.width, previous.height)
                 val onlyOriginalLeft = index == candidates.lastIndex
-                if (side >= target && side >= naturalSide) break
+                if (previous.vector || side >= target && side >= naturalSide) break
                 if (onlyOriginalLeft && naturalSide > 0 && side > naturalSide) break
             }
             // Keep a viable larger image if another suggestion times out, is corrupt or is smaller.
@@ -174,10 +183,21 @@ internal object PictureLoader {
         return best ?: PicturePreview.Absent
     }
 
-    private suspend fun fetch(browser: Browser, url: String, referrer: String?): ByteArray? =
+    private suspend fun decodeInline(url: String, data: String): PicturePreview.Ready? = withContext(Dispatchers.Default) {
+        try {
+            InlinePicture.parse(data)?.let { file -> decode(url, file.bytes, PictureSource.MAX_EDGE, file) }
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    private suspend fun fetch(browser: Browser, url: String, referrer: String?, anonymous: Boolean): ByteArray? = withContext(Dispatchers.Main.immediate) {
+        // GeckoResult answers on the thread that asked, and only a thread with a looper may ask.
         suspendCancellableCoroutine { continuation ->
             val request = try {
-                browser.fetchPreview(url, referrer)
+                browser.fetchPreview(url, referrer, anonymous)
             } catch (_: Exception) {
                 continuation.resume(null)
                 return@suspendCancellableCoroutine
@@ -199,7 +219,8 @@ internal object PictureLoader {
                         body.use { input ->
                             if (!continuation.isActive || response.statusCode !in 200..299) return@use null
                             val type = response.headers["Content-Type"].orEmpty().lowercase()
-                            if (type.startsWith("text/") || type.contains("json")) return@use null
+                            // A page instead of a picture. Other text types stay: servers often send SVG as text/plain or text/xml.
+                            if (type.startsWith("text/html") || type.contains("json")) return@use null
                             val length = response.headers["Content-Length"]?.toLongOrNull()
                             if (length != null && length > PictureSource.MAX_BYTES) return@use null
                             response.setReadTimeoutMillis(5_000L)
@@ -222,10 +243,14 @@ internal object PictureLoader {
                 }
             }, { continuation.resume(null) })
         }
+    }
 
     // ImageDecoder preserves EXIF orientation. A large file is downsampled during decode, not after it.
-    internal fun decode(url: String, bytes: ByteArray, edge: Int): PicturePreview.Ready {
+    internal fun decode(url: String, bytes: ByteArray, edge: Int, inline: InlinePicture.Data? = null): PicturePreview.Ready {
         require(bytes.size in 1..PictureSource.MAX_BYTES)
+        if (SvgPicture.matches(bytes)) return SvgPicture.decode(url, bytes, edge).let {
+            if (inline == null) it else PicturePreview.Ready(url, it.bitmap, it.width, it.height, true, it.backdrop, inline)
+        }
         var width = 0
         var height = 0
         val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
@@ -234,7 +259,15 @@ internal object PictureLoader {
             val (w, h) = PictureSource.decodeSize(width, height, minOf(edge, PictureSource.MAX_EDGE)) ?: error("Invalid preview dimensions")
             decoder.setTargetSize(w, h)
         }
-        return PicturePreview.Ready(url, bitmap.asImageBitmap(), width, height)
+        val backdrop = if (bitmap.hasAlpha()) runCatching { PictureBackdrop.under(thumbnail(bytes)) }.getOrNull() else null
+        return PicturePreview.Ready(url, bitmap.asImageBitmap(), width, height, backdrop = backdrop, inline = inline)
+    }
+
+    /** The shown bitmap lives in GPU memory; its pixels are read from a small second copy. */
+    private fun thumbnail(bytes: ByteArray) = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+        val (w, h) = PictureSource.fit(info.size.width, info.size.height, 256, 256) ?: error("Invalid preview dimensions")
+        decoder.setTargetSize(w, h)
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
     }
 }
 
@@ -376,13 +409,13 @@ private fun PictureArea(
                 ) ?: return@BoxWithConstraints
                 zoom.content = Size(w.toFloat(), h.toFloat())
                 zoom.viewport = zoom.content
-                zoom.maxScale = ZoomState.limit(maxOf(preview.width, preview.height), maxOf(w, h))
+                zoom.maxScale = ZoomState.limit(preview.detail, maxOf(w, h))
                 val width = with(density) { w.toDp() }
                 val height = with(density) { h.toDp() }
                 Surface(
                     modifier = Modifier.size(width, height),
                     shape = RoundedCornerShape(minOf(26.dp, minOf(width, height) * 0.16f)),
-                    color = MaterialTheme.colorScheme.surface,
+                    color = preview.backdrop?.let { Color(it) } ?: MaterialTheme.colorScheme.surface,
                     shadowElevation = 14.dp,
                 ) {
                     Box(
@@ -457,7 +490,7 @@ private fun FullPicture(preview: PicturePreview.Ready, description: String, acti
         val (w, h) = PictureSource.contain(bitmap.width, bitmap.height, width, height, upscale = 4f) ?: return@BoxWithConstraints
         zoom.content = Size(w.toFloat(), h.toFloat())
         zoom.viewport = Size(width.toFloat(), height.toFloat())
-        zoom.maxScale = ZoomState.limit(maxOf(preview.width, preview.height), maxOf(w, h))
+        zoom.maxScale = ZoomState.limit(preview.detail, maxOf(w, h))
         Box(
             Modifier.fillMaxSize()
                 .pointerInput(zoom) {
@@ -492,7 +525,8 @@ private fun FullPicture(preview: PicturePreview.Ready, description: String, acti
                         scaleY = zoom.scale
                         translationX = zoom.offset.x
                         translationY = zoom.offset.y + shown()
-                    },
+                    }
+                    .then(preview.backdrop?.let { Modifier.background(Color(it)) } ?: Modifier),
                 contentScale = ContentScale.FillBounds,
                 filterQuality = FilterQuality.High,
             )

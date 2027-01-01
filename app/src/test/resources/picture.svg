@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" width="640" height="480">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7cc6ff"/><stop offset="1" stop-color="#fff1d6"/></linearGradient>
+    <clipPath id="frame"><rect width="640" height="480"/></clipPath>
+    <g id="cane"><path d="M0 0V-300" stroke="#3f8f4f" stroke-width="16"/><path d="M-9 -80H9M-9 -160H9M-9 -240H9" stroke="#2c6b3a" stroke-width="5"/><path d="M4 -170q50 -40 90 -22q-34 34 -90 22zM-4 -90q-48 -42 -88 -26q32 36 88 26z" fill="#58b368"/></g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="640" height="480" fill="url(#sky)"/>
+    <circle cx="520" cy="96" r="44" fill="#ffd166"/>
+    <path d="M0 330q150 -110 320 -20t320 -30v200H0z" fill="#a7d99b"/>
+    <path d="M0 390q200 -70 640 0v90H0z" fill="#6fbf73"/>
+    <use href="#cane" x="84" y="440"/><use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#cane" x="566" y="450"/>
+    <g transform="translate(320 300)">
+      <ellipse cy="110" rx="118" ry="104" fill="#fff"/><path d="M-112 78q-6 90 58 112q-6 -86 -58 -112zM112 78q6 90 -58 112q6 -86 58 -112z" fill="#22252d"/>
+      <circle cx="-84" cy="-112" r="34" fill="#22252d"/><circle cx="84" cy="-112" r="34" fill="#22252d"/>
+      <ellipse cy="-42" rx="118" ry="98" fill="#fff"/>
+      <ellipse cx="-46" cy="-44" rx="28" ry="34" transform="rotate(24 -46 -44)" fill="#22252d"/><ellipse cx="46" cy="-44" rx="28" ry="34" transform="rotate(-24 46 -44)" fill="#22252d"/>
+      <circle cx="-42" cy="-48" r="9" fill="#fff"/><circle cx="42" cy="-48" r="9" fill="#fff"/>
+      <ellipse cy="-6" rx="15" ry="10" fill="#22252d"/><path d="M-20 12q20 20 40 0" fill="none" stroke="#22252d" stroke-width="6" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>

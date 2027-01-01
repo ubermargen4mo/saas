@@ -18,6 +18,8 @@ internal class SettingEntry(val title: String, val keywords: String, val page: S
 
 internal val settingsIndex = listOf(
     SettingEntry("Поисковая система", "google yandex яндекс duckduckgo bing поиск движок", SettingsPage.SEARCH),
+    SettingEntry("Готовые поиски", "добавить поисковик youtube википедия rutube ozon wildberries маркет github brave startpage", SettingsPage.SEARCH),
+    SettingEntry("Свой поиск", "добавить поисковик новый адрес сайт источник инструкция гайд как", SettingsPage.SEARCH),
     SettingEntry("Подсказки при вводе", "варианты запросов автодополнение", SettingsPage.SEARCH),
     SettingEntry("Очистить историю поиска", "запросы удалить", SettingsPage.SEARCH),
     SettingEntry("Оформление", "тема светлая тёмная темная ночная системная", SettingsPage.HOME),

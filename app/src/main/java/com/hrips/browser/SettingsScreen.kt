@@ -114,9 +114,11 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onSitePermissions: () -> Unit,
     onPasswords: () -> Unit,
+    /** Раздел, с которого открыть. «Назад» из него ведёт туда, откуда пришли, а не в список. */
+    start: SettingsPage? = null,
 ) {
     // Раздел и запрос живут здесь: поворот и складной экран меняют вид настроек, а не место в них.
-    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    var page by rememberSaveable { mutableStateOf(start) }
     var query by rememberSaveable { mutableStateOf("") }
     val jump = remember { SettingJump() }
     val open: (SettingsPage) -> Unit = { jump.title = null; page = it }
@@ -139,7 +141,7 @@ fun SettingsScreen(
     }
     CompositionLocalProvider(LocalSettingJump provides jump) {
         if (isWideWindow()) TwoPane(page ?: SettingsPage.SEARCH, onBack, list, detail)
-        else SinglePane(page, onBack, { jump.title = null; page = null }, list, detail)
+        else SinglePane(page, onBack, { jump.title = null; if (start != null && page == start) onBack() else page = null }, list, detail)
     }
 }
 

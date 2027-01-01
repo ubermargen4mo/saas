@@ -45,7 +45,7 @@ object ImageSearch {
     private class Prepared(val url: String? = null, val page: String? = null)
 
     private fun prepare(engine: SearchEngine, jpeg: ByteArray): Prepared? =
-        (if (engine.host == "ya.ru") yandexResultUrl(jpeg)?.let { Prepared(url = it) } else null)
+        (if (photoHost(engine) == "ya.ru") yandexResultUrl(jpeg)?.let { Prepared(url = it) } else null)
             ?: Prepared(page = buildPage(targetFor(engine), jpeg))
 
     @Volatile private var lastError: String = ""
@@ -131,11 +131,11 @@ object ImageSearch {
     }
 
     fun effectiveEngine(engine: SearchEngine): SearchEngine =
-        if (supports(engine)) engine else SearchEngines.all.first { it.host == google.host }
+        if (supports(engine)) engine else SearchEngines.google
 
     fun byUrl(engine: SearchEngine, imageUrl: String): String {
         val enc = Uri.encode(imageUrl)
-        return when (effectiveEngine(engine).host) {
+        return when (photoHost(engine)) {
             "ya.ru" -> "https://yandex.ru/images/search?rpt=imageview&url=$enc"
             "www.bing.com" -> "https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:$enc"
             else -> "https://lens.google.com/uploadbyurl?url=$enc"
@@ -184,9 +184,23 @@ object ImageSearch {
         }
     }
 
-    private fun supports(engine: SearchEngine) = targets.containsKey(engine.host)
+    fun supports(engine: SearchEngine) = photoHost(engine) != null
 
-    private fun targetFor(engine: SearchEngine): Target = targets[engine.host] ?: google
+    /** Свой источник на Яндексе, Google или Bing (например, «Яндекс с фильтром») ищет по фото так же, как готовый. */
+    private fun photoHost(engine: SearchEngine): String? = when {
+        !engine.custom -> engine.host.takeIf(targets::containsKey)
+        else -> when (engine.host.lowercase().removePrefix("www.")) {
+            "yandex.ru", "ya.ru", "yandex.com", "yandex.kz", "yandex.by" -> "ya.ru"
+            "google.com", "google.ru" -> google.host
+            "bing.com" -> "www.bing.com"
+            else -> null
+        }
+    }
+
+    /** Подпись действия «найти эту картинку»: где она на самом деле будет искаться. */
+    internal fun label(engine: SearchEngine): String = if (effectiveEngine(engine) === SearchEngines.google) "Lens" else effectiveEngine(engine).name
+
+    private fun targetFor(engine: SearchEngine): Target = targets[photoHost(engine)] ?: google
 
     private fun exifRotation(context: Context, uri: Uri): Float {
         val orientation = context.contentResolver.openInputStream(uri)?.use {

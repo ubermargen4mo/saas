@@ -106,6 +106,9 @@ class Tab(
     var parent: Tab? = null
     var returnTo: Tab? = null
 
+    /** Чем искали в этой вкладке в последний раз: в нём же ищется и картинка с открытой страницы. */
+    var searchedWith: SearchEngine? = null
+
     var fromApp = false
 
     var desktopMode by mutableStateOf(desktopFor(siteKey(rawStartUrl)))

@@ -30,8 +30,6 @@ import kotlin.math.roundToInt
 const val WALLPAPER_DEFAULT = 0
 /** Фото, выбранное пользователем. */
 const val WALLPAPER_CUSTOM = 1
-/** Без обоев: фон темы. */
-const val WALLPAPER_OFF = 2
 
 /**
  * Готовая картинка для главной. [bright] — светлая ли она там, где лежат логотип и плитки: от этого зависят
@@ -74,8 +72,14 @@ class Wallpaper(private val context: Context) {
 
     /** До 1.0.5 режима не было: есть сохранённое фото — оно, иначе стандартные обои. */
     var mode by mutableIntStateOf(
-        prefs.getInt(KEY_MODE, -1).takeIf { it in WALLPAPER_DEFAULT..WALLPAPER_OFF }
-            ?: if (file.exists()) WALLPAPER_CUSTOM else WALLPAPER_DEFAULT,
+        prefs.getInt(KEY_MODE, -1).let { saved ->
+            when {
+                saved == WALLPAPER_DEFAULT || saved == WALLPAPER_CUSTOM -> saved
+                // Раньше был ещё режим 2, «Без обоев». Кто его выбрал, получает стандартные.
+                saved == -1 && file.exists() -> WALLPAPER_CUSTOM
+                else -> WALLPAPER_DEFAULT
+            }
+        },
     )
         private set
 
@@ -114,7 +118,6 @@ class Wallpaper(private val context: Context) {
     fun current(): WallpaperArt? {
         val dark = isAppDark()
         return when (mode) {
-            WALLPAPER_OFF -> null
             WALLPAPER_CUSTOM -> custom
             else -> {
                 val window = LocalWindowInfo.current.containerSize
@@ -125,7 +128,7 @@ class Wallpaper(private val context: Context) {
     }
 
     fun select(newMode: Int) {
-        if (newMode !in WALLPAPER_DEFAULT..WALLPAPER_OFF) return
+        if (newMode !in WALLPAPER_DEFAULT..WALLPAPER_CUSTOM) return
         mode = newMode
         prefs.edit().putInt(KEY_MODE, newMode).apply()
     }
@@ -164,9 +167,6 @@ class Wallpaper(private val context: Context) {
         if (mode == WALLPAPER_CUSTOM) select(WALLPAPER_DEFAULT)
         AppExecutors.tryExecute { synchronized(fileLock) { file.delete(); File(context.filesDir, "wallpaper.jpg.tmp").delete() } }
     }
-
-    /** Совместимость со старым «Убрать фон»: теперь это режим без обоев, фото пользователя не удаляется. */
-    fun clear() = select(WALLPAPER_OFF)
 
     /** Маленькая копия стандартной картинки целиком — для карточки в настройках. */
     suspend fun preview(dark: Boolean, width: Int): ImageBitmap? = withContext(Dispatchers.IO) {

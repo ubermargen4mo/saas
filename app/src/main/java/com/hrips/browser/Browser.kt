@@ -164,7 +164,7 @@ class Browser(
     fun fetch(uri: String, referrer: String?, incognito: Boolean = false, onDone: (WebResponse?) -> Unit) =
         engine.fetch(uri, referrer, incognito, onDone = onDone)
 
-    internal fun fetchPreview(url: String, referrer: String? = null) = engine.fetchPreview(url, referrer)
+    internal fun fetchPreview(url: String, referrer: String? = null, anonymous: Boolean = true) = engine.fetchPreview(url, referrer, anonymous)
 
     fun fetchRange(
         uri: String,
@@ -228,7 +228,7 @@ class Browser(
     // Не конкурируем с загрузкой восстановленной страницы. Быстрый переход с «Домой» отменяет прогрев.
     private val warmHome = Runnable {
         if (tabManager.current?.home != true || !canWarm()) return@Runnable
-        SearchEngines.current.template.toUri().host?.let(engine::warm)
+        engine.warm(templateHost(SearchEngines.current.template))
         store.speedDial.take(3).forEach { it.url.toUri().host?.let(engine::warm) }
     }
 

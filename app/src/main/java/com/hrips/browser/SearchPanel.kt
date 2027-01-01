@@ -3,14 +3,11 @@
 
 package com.hrips.browser
 
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.core.net.toUri
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -26,8 +23,6 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.*
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.widthIn
@@ -38,7 +33,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -153,6 +147,7 @@ fun SearchPanel(
     initial: String,
     initialEngine: SearchEngine,
     onSubmit: (text: String, engine: SearchEngine) -> Unit,
+    onPickEngine: (SearchEngine) -> Unit = {},
     incognito: Boolean = false,
     /** Карточка поверх страницы (планшет): высота по содержимому, отступы экрана не нужны. */
     floating: Boolean = false,
@@ -165,6 +160,7 @@ fun SearchPanel(
     val cs = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     var engine by remember { mutableStateOf(initialEngine) }
+    var confirmClear by remember { mutableStateOf(false) }
     val input = rememberTextFieldState(initial, TextRange(0, initial.length))
     val text = input.text.toString()
     var clip by remember { mutableStateOf<String?>(null) }
@@ -186,7 +182,7 @@ fun SearchPanel(
     LaunchedEffect(engine, store.suggestionsOn, incognito) {
         if (incognito) return@LaunchedEffect
         val app = ctx.applicationContext as? HripsApp
-        app?.browserIfReady?.connectHost(runCatching { engine.template.toUri().host }.getOrNull())
+        app?.browserIfReady?.connectHost(templateHost(engine.template))
     }
     LaunchedEffect(address, incognito) {
         if (incognito || address == null) return@LaunchedEffect
@@ -199,6 +195,8 @@ fun SearchPanel(
         delay(200)
         remote = Suggestions.fetch(engine, q)
     }
+
+    if (confirmClear) ClearSearchesDialog(store) { confirmClear = false; focus.requestFocus() }
 
     fun submit(text: String) {
         if (text.isNotBlank()) onSubmit(text.trim(), engine)
@@ -253,7 +251,7 @@ fun SearchPanel(
                     modifier = Modifier.weight(1f).height(bar),
                 ) {
                     Row(Modifier.fillMaxSize().padding(start = inset), verticalAlignment = Alignment.CenterVertically) {
-                        EnginePicker(engine, glass = store.glass.enabled, bar = bar) { engine = it; focus.requestFocus() }
+                        EnginePicker(engine, glass = store.glass.enabled, bar = bar) { engine = it; onPickEngine(it); focus.requestFocus() }
                         BasicTextField(
                             state = input,
                             lineLimits = TextFieldLineLimits.SingleLine,
@@ -374,7 +372,7 @@ fun SearchPanel(
                 }
                 if (!typing && store.searches.isNotEmpty()) {
                     item {
-                        HripsTextButton(onClick = { store.clearSearches() }, modifier = Modifier.fillMaxWidth()) { Text("Очистить все") }
+                        HripsTextButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) { Text("Очистить все") }
                     }
                 }
             }
@@ -402,95 +400,5 @@ private fun PageCard(page: Tab, onCopy: () -> Unit, onShare: () -> Unit) {
             },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         )
-    }
-}
-
-@Composable
-fun EnginePicker(current: SearchEngine, glass: Boolean, bar: Dp = HripsLayout.BarHeight, onPick: (SearchEngine) -> Unit) {
-    val chip = HripsLayout.chip(bar)
-    val cs = MaterialTheme.colorScheme
-    var open by remember { mutableStateOf(false) }
-    val rotation = animateFloatAsState(
-        targetValue = if (open) 180f else 0f,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>(),
-        label = "chevron",
-    )
-    Box {
-        // Со стеклом: лёгкий налёт чернил и тонкая кромка. Без стекла: сплошная заливка цветом темы, без кромки
-        // и просвечивания. Открытое меню подсвечивает капсулу сильнее.
-        val ink = LocalContentColor.current
-        val solid = cs.surfaceContainerHigh
-        val fill by animateColorAsState(
-            when {
-                glass -> ink.copy(alpha = if (open) 0.16f else 0.08f)
-                else -> ink.copy(alpha = if (open) 0.18f else 0.10f).compositeOver(solid)
-            },
-            label = "engineChip",
-        )
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        Surface(
-            onClick = { open = true },
-            shape = CircleShape,
-            color = fill,
-            contentColor = ink,
-            border = if (glass) BorderStroke(1.dp, ink.copy(alpha = 0.10f)) else null,
-            modifier = Modifier.height(chip),
-        ) {
-            Row(Modifier.padding(start = 4.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                EngineLogo(current, chip - 8.dp)
-                Spacer(Modifier.width(2.dp))
-                Icon(
-                    HripsIcons.ChevronDown,
-                    "Поисковая система",
-                    Modifier.size(18.dp).graphicsLayer { rotationZ = rotation.value },
-                    tint = ink.copy(alpha = 0.72f),
-                )
-            }
-        }
-        }
-        HripsDropdown(
-            expanded = open,
-            onDismissRequest = { open = false },
-        ) {
-            Text(
-                "Искать через (только сейчас)",
-                style = MaterialTheme.typography.labelMedium,
-                color = cs.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-            SearchEngines.all.forEach { e ->
-                val selected = e.name == current.name
-                Surface(
-                    onClick = { onPick(e); open = false },
-                    shape = HripsShapes.M,
-                    color = if (selected) cs.primaryContainer else Color.Transparent,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp).fillMaxWidth(),
-                ) {
-                    Row(
-                        Modifier.widthIn(min = 220.dp).padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        EngineLogo(e, 32.dp)
-                        Spacer(Modifier.width(14.dp))
-                        Text(e.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        if (selected) Icon(HripsIcons.Check, null, Modifier.padding(start = 12.dp).size(20.dp), tint = cs.primary)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun EngineLogo(e: SearchEngine, size: Dp) {
-    Box(
-        Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.surface),
-        contentAlignment = Alignment.Center,
-    ) {
-        Favicon("https://${e.host}", size, fill = true) {
-            Box(Modifier.size(size).background(Color(e.color)), contentAlignment = Alignment.Center) {
-                Text(e.name.first().uppercase(), color = Color.White, fontSize = with(LocalDensity.current) { (size * 0.5f).toSp() }, fontWeight = FontWeight.Bold)
-            }
-        }
     }
 }

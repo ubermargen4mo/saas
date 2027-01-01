@@ -13,6 +13,8 @@ internal data class PictureHint(
     val receivedAt: Long,
     /** The link around the picture, when there is one. Lets a link-only hold over an image grid find it. */
     val link: String = "",
+    /** The file itself as a data: address, for a blob: picture that exists only inside the page. */
+    val data: String? = null,
 ) {
     fun matches(page: String, image: String, now: Long) = fresh(page, now) &&
         image.isNotBlank() && (image == current || image == src)

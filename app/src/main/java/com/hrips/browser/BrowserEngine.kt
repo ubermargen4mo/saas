@@ -44,11 +44,11 @@ class BrowserEngine(private val runtime: GeckoRuntime) {
      * Without cookies, but with the page as referrer and following redirects: originals often sit behind a CDN
      * redirect or refuse a request with no referrer (hotlink protection).
      */
-    internal fun fetchPreview(url: String, referrer: String? = null) = executor.fetch(
+    internal fun fetchPreview(url: String, referrer: String? = null, anonymous: Boolean = true) = executor.fetch(
         WebRequest.Builder(url).header("Accept", "image/avif,image/webp,image/*;q=0.9,*/*;q=0.5").apply {
             if (!referrer.isNullOrBlank()) referrer(referrer)
         }.build(),
-        GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS,
+        if (anonymous) GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS else GeckoWebExecutor.FETCH_FLAGS_NONE,
     )
 
     fun fetch(

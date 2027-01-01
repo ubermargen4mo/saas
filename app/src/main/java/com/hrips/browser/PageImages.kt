@@ -62,7 +62,7 @@ object PageImages {
         if (scheme != "http" && scheme != "https") return false
         val host = u.host ?: return false
         if (u.userInfo != null) return false
-        val searchHost = runCatching { SearchEngines.current.template.toUri().host }.getOrNull()
+        val searchHost = templateHost(SearchEngines.current.template).ifEmpty { null }
         if (searchHost != null && host.equals(searchHost, ignoreCase = true) && !u.query.isNullOrEmpty()) return false
         return true
     }

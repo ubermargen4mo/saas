@@ -39,7 +39,7 @@ object IncomingIntents {
     private fun sharedText(intent: Intent, extra: String): String? =
         intent.getCharSequenceExtra(extra)?.toString()?.trim().orEmpty().take(MAX_SHARED_TEXT).ifEmpty { null }
 
-    private fun search(text: String) = SearchEngines.current.template + Uri.encode(text)
+    private fun search(text: String) = SearchEngines.current.searchUrl(text)
 
     private fun send(intent: Intent): String? {
         val text = sharedText(intent, Intent.EXTRA_TEXT) ?: return null

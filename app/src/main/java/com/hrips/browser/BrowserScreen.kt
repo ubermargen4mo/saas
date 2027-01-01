@@ -114,6 +114,8 @@ fun BrowserScreen(browser: Browser) {
     var showHistory by remember { mutableStateOf(false) }
     var showBookmarks by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    // Из меню выбора поиска настройки открываются сразу на «Поиске».
+    var settingsStart by remember { mutableStateOf<SettingsPage?>(null) }
     var showSitePerms by remember { mutableStateOf(false) }
     var showPasswords by remember { mutableStateOf(false) }
     var showDownloads by remember { mutableStateOf(false) }
@@ -138,9 +140,6 @@ fun BrowserScreen(browser: Browser) {
     var showQrScan by remember { mutableStateOf(false) }
     val clipboard = remember { appContext.getSystemService(ClipboardManager::class.java) }
     val imageRequest = remember { PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly) }
-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) ImageSearch.start(appContext, uri, SearchEngines.current, tab) { browser.tabs.contains(tab) }
-    }
     var findOpen by remember { mutableStateOf(false) }
     var oneOff by remember { mutableStateOf<SearchEngine?>(null) }
     val destination = browser.requestedDestination
@@ -171,8 +170,21 @@ fun BrowserScreen(browser: Browser) {
         showDownloads = destination == BrowserDestination.DOWNLOADS
         browser.requestedDestination = null
     }
-    val parsed = remember(tab.url, tab.home) { if (tab.home) null else parseSearch(tab.url) }
-    val shownEngine = parsed?.first ?: oneOff ?: SearchEngines.current
+    val parsed = remember(tab.url, tab.home, SearchEngines.all) { if (tab.home) null else parseSearch(tab.url) }
+    // Источник могли удалить или изменить в настройках, пока он был выбран здесь.
+    val picked = oneOff?.let { SearchEngines.byId(it.id) }
+    val shownEngine = parsed?.first ?: picked ?: SearchEngines.current
+    LaunchedEffect(tab, tab.home, parsed) {
+        if (tab.home) tab.searchedWith = null else parsed?.let { tab.searchedWith = it.first }
+    }
+    // Картинка ищется там, где выбран поиск сейчас, а не в основном: в адресе, меню выбора или в поиске,
+    // из которого открыта эта страница.
+    fun imageEngine(): SearchEngine = parsed?.first ?: picked
+        ?: generateSequence(tab) { browser.openerOf(it) }.take(8).firstNotNullOfOrNull { t -> t.searchedWith?.let { SearchEngines.byId(it.id) } }
+        ?: SearchEngines.current
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) ImageSearch.start(appContext, uri, imageEngine(), tab) { browser.tabs.contains(tab) }
+    }
     val pickEngine: (SearchEngine) -> Unit = { e ->
         if (parsed != null) tab.load(parsed.second, e) else oneOff = e
     }
@@ -489,7 +501,10 @@ fun BrowserScreen(browser: Browser) {
         }
     }
 
-    CompositionLocalProvider(LocalOrigins provides origins) {
+    CompositionLocalProvider(
+        LocalOrigins provides origins,
+        LocalEngineSettings provides { showSearch = false; settingsStart = SettingsPage.SEARCH; showSettings = true },
+    ) {
     val sideInsets = rememberStableInsets(
         WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal),
         "боковые",
@@ -644,7 +659,7 @@ fun BrowserScreen(browser: Browser) {
                                     ToolbarPin.BOOKMARKS -> showBookmarks = true
                                     ToolbarPin.HISTORY -> showHistory = true
                                     ToolbarPin.FIND -> findOpen = true
-                                    ToolbarPin.SETTINGS -> showSettings = true
+                                    ToolbarPin.SETTINGS -> { settingsStart = null; showSettings = true }
                                 }
                             },
                         ) { Icon(pin.icon(), pin.title, ic) }
@@ -712,7 +727,7 @@ fun BrowserScreen(browser: Browser) {
                         it.incognito = tab.isPrivate
                         it.coveredTop = covered()
                         it.onSearchText = { text ->
-                            browser.newTab(SearchEngines.current.template + Uri.encode(text), incognito = tab.isPrivate)
+                            browser.newTab(SearchEngines.current.searchUrl(text), incognito = tab.isPrivate)
                         }
                         it.pullEnabled = !fs
                         it.onPull = { px -> pullPx = px }
@@ -856,6 +871,7 @@ fun BrowserScreen(browser: Browser) {
             onBack = { showSettings = false },
             onSitePermissions = { showSitePerms = true },
             onPasswords = { showPasswords = true },
+            start = settingsStart,
         )
     }
     RevealHost(visible = showTabs, group = "tabs", startColor = MaterialTheme.colorScheme.surfaceContainer, onDismiss = {
@@ -883,6 +899,7 @@ fun BrowserScreen(browser: Browser) {
             onSharePage = { showSearch = false; shareAddress() },
             initial = if (tab.home) "" else parsed?.second ?: tab.url,
             initialEngine = shownEngine,
+            onPickEngine = { if (parsed == null) oneOff = it },
             onSubmit = { text, engine ->
                 if (isSearch(text) && !tab.isPrivate) store.addSearch(text)
                 tab.load(text, engine)
@@ -924,7 +941,7 @@ fun BrowserScreen(browser: Browser) {
             tab = tab,
             onLibrary = { page -> if (page == 0) showBookmarks = true else showHistory = true },
             onDownloads = { showDownloads = true },
-            onSettings = { showSettings = true },
+            onSettings = { settingsStart = null; showSettings = true },
             onScanQr = { showQrScan = true },
             onFullscreen = { immersive = true },
             onTabs = { requestTabs() },
@@ -976,7 +993,7 @@ fun BrowserScreen(browser: Browser) {
 
     browser.contextMenu?.let { info ->
         if (info.tabId == null || (info.tabId == tab.id && info.document == tab.url)) {
-            key(info) { ContextMenuSheet(info, browser) { browser.contextMenu = null } }
+            key(info) { ContextMenuSheet(info, browser, imageEngine()) { browser.contextMenu = null } }
         } else {
             LaunchedEffect(info) { if (browser.contextMenu === info) browser.contextMenu = null }
         }

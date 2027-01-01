@@ -397,7 +397,7 @@ fun qrAsUrl(text: String): String? {
     }
 }
 
-private fun searchUrl(text: String) = SearchEngines.current.template + Uri.encode(text.trim())
+private fun searchUrl(text: String) = SearchEngines.current.searchUrl(text.trim())
 
 private fun hasCameraPermission(context: Context) =
     ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED

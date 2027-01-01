@@ -44,6 +44,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -55,6 +56,7 @@ import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import java.io.File
 import org.mozilla.geckoview.GeckoSession.ContentDelegate.ContextElement
+import org.mozilla.geckoview.WebResponse
 
 class ContextInfo(
     val linkUri: String?,
@@ -79,7 +81,7 @@ private fun isHttp(u: String) = u.startsWith("http://", ignoreCase = true) || u.
  * finds the picture under the finger; when it does, the menu opens as for a linked image.
  */
 @Composable
-fun ContextMenuSheet(info: ContextInfo, browser: Browser, onDismiss: () -> Unit) {
+fun ContextMenuSheet(info: ContextInfo, browser: Browser, engine: SearchEngine = SearchEngines.current, onDismiss: () -> Unit) {
     val link = info.linkUri?.takeIf { it.isNotBlank() }
     val lookup = link != null && info.srcUri.isNullOrBlank() && info.type == ContextElement.TYPE_NONE && !browser.current.isPrivate
     val resolved by produceState<ContextInfo?>(if (lookup) null else info, info) {
@@ -90,12 +92,12 @@ fun ContextMenuSheet(info: ContextInfo, browser: Browser, onDismiss: () -> Unit)
             ContextInfo(link, hint.current, ContextElement.TYPE_IMAGE, info.title, info.altText, info.baseUri, info.tabId, info.document)
         } else info
     }
-    resolved?.let { ContextMenuContent(it, browser, onDismiss) }
+    resolved?.let { ContextMenuContent(it, browser, engine, onDismiss) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ContextMenuContent(info: ContextInfo, browser: Browser, onDismiss: () -> Unit) {
+private fun ContextMenuContent(info: ContextInfo, browser: Browser, engine: SearchEngine, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val link = info.linkUri?.takeIf { it.isNotBlank() }
@@ -149,14 +151,12 @@ private fun ContextMenuContent(info: ContextInfo, browser: Browser, onDismiss: (
     val mediaSet = media?.let { m ->
         when {
             isImage && mediaHttp -> {
-                val engine = ImageSearch.effectiveEngine(SearchEngines.current)
-                val lens = if (engine.host == "www.google.com") "Lens" else "Найти"
                 ActSet(
                     quick = listOf(
                         MenuEntry(HripsIcons.Download, "Сохранить") { browser.saveUrl(best ?: m, info.baseUri, priv) },
                         MenuEntry(HripsIcons.Copy, "Копировать") { copyImage(ctx.applicationContext, browser, best ?: m, info.baseUri) },
                         MenuEntry(HripsIcons.Share, "Поделиться") { shareImage(ctx.applicationContext, browser, best ?: m, info.baseUri) },
-                        MenuEntry(HripsIcons.ImageSearch, lens) { browser.newTab(ImageSearch.byUrl(SearchEngines.current, best ?: m), incognito = priv) },
+                        MenuEntry(HripsIcons.ImageSearch, ImageSearch.label(engine)) { browser.newTab(ImageSearch.byUrl(engine, best ?: m), incognito = priv) },
                     ),
                     more = listOf(
                         MenuEntry(HripsIcons.OpenTab, "Открыть в новой вкладке") { browser.newTab(best ?: m, incognito = priv) },
@@ -173,6 +173,17 @@ private fun ContextMenuContent(info: ContextInfo, browser: Browser, onDismiss: (
                 ),
                 more = emptyList(),
             )
+            // Картинка лежит в самой странице: действия с файлом, адрес никому не пригодится.
+            isImage && ready?.inline != null -> ready.inline.let { file ->
+                ActSet(
+                    quick = listOf(
+                        MenuEntry(HripsIcons.Download, "Сохранить") { saveInline(browser, file, priv) },
+                        MenuEntry(HripsIcons.Copy, "Копировать") { copyInline(ctx.applicationContext, file) },
+                        MenuEntry(HripsIcons.Share, "Поделиться") { shareInline(ctx.applicationContext, file) },
+                    ),
+                    more = emptyList(),
+                )
+            }
             else -> ActSet(
                 quick = listOf(
                     MenuEntry(HripsIcons.Link, "Адрес") { copy(m, "Адрес скопирован") },
@@ -253,7 +264,12 @@ private fun ContextMenuContent(info: ContextInfo, browser: Browser, onDismiss: (
         val viewerActions = if (mediaHttp && media != null) listOf(
             ViewerAction(HripsIcons.Download, "Сохранить") { browser.saveUrl(best ?: media, info.baseUri, priv) },
             ViewerAction(HripsIcons.Share, "Поделиться") { shareImage(ctx.applicationContext, browser, best ?: media, info.baseUri) },
-        ) else emptyList()
+        ) else ready?.inline?.let { file ->
+            listOf(
+                ViewerAction(HripsIcons.Download, "Сохранить") { saveInline(browser, file, priv) },
+                ViewerAction(HripsIcons.Share, "Поделиться") { shareInline(ctx.applicationContext, file) },
+            )
+        }.orEmpty()
         PictureWindow(preview, label, onDismiss, viewerActions, actions)
     } else {
         FloatingWindow(onDismiss) {
@@ -374,21 +390,78 @@ private fun decodeSampled(data: ByteArray, bounds: BitmapFactory.Options, maxSid
     return BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
 }
 
+private const val COPY_FAILED = "Не удалось скопировать изображение"
+private const val SHARE_FAILED = "Не удалось поделиться изображением"
+private const val APP_BUSY = "Приложение занято. Повторите через пару секунд"
+
+private fun putImage(app: Context, uri: android.net.Uri) {
+    app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newUri(app.contentResolver, "image", uri))
+    Notices.show("Изображение скопировано")
+}
+
 private fun copyImage(app: Context, browser: Browser, url: String, referrer: String?) =
-    withImageFile(app, browser, url, referrer, "Не удалось скопировать изображение") { uri, _ ->
-        app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newUri(app.contentResolver, "image", uri))
-        Notices.show("Изображение скопировано")
-    }
+    withImageFile(app, browser, url, referrer, COPY_FAILED) { uri, _ -> putImage(app, uri) }
+
+private fun copyInline(app: Context, file: InlinePicture.Data) = withInlineFile(app, file, COPY_FAILED) { uri, _ -> putImage(app, uri) }
+
+private fun shareInline(app: Context, file: InlinePicture.Data) = withInlineFile(app, file, SHARE_FAILED) { uri, mime -> sendImage(app, uri, mime) }
+
+private fun saveInline(browser: Browser, file: InlinePicture.Data, priv: Boolean) {
+    val name = "image_${System.currentTimeMillis()}.${InlinePicture.extension(file.mime)}"
+    browser.downloads.request(
+        WebResponse.Builder("data:").statusCode(200)
+            .header("Content-Type", file.mime)
+            .header("Content-Length", file.bytes.size.toString())
+            .header("Content-Disposition", "attachment; filename=\"$name\"")
+            .body(file.bytes.inputStream()).build(),
+        priv,
+    )
+}
 
 /** Shares the picture itself, not its address, so it lands in a chat or gallery as a photo. */
 private fun shareImage(app: Context, browser: Browser, url: String, referrer: String?) =
-    withImageFile(app, browser, url, referrer, "Не удалось поделиться изображением") { uri, mime ->
-        val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        runCatching {
-            app.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        }.onFailure { Notices.show("Не удалось поделиться изображением") }
+    withImageFile(app, browser, url, referrer, SHARE_FAILED) { uri, mime -> sendImage(app, uri, mime) }
+
+private fun sendImage(app: Context, uri: android.net.Uri, mime: String) {
+    val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching {
+        app.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    }.onFailure { Notices.show(SHARE_FAILED) }
+}
+
+private fun withInlineFile(app: Context, file: InlinePicture.Data, failed: String, onFile: (android.net.Uri, String) -> Unit) {
+    val queued = AppExecutors.tryExecute {
+        try {
+            exportImage(app, file.bytes, onFile)
+        } catch (_: Exception) {
+            Notices.show(failed)
+        }
     }
+    if (!queued) Notices.show(APP_BUSY)
+}
+
+/** Кладёт картинку в файл, понятный другим приложениям: jpg, png и gif как есть, остальное (webp, avif, svg) в PNG. */
+internal fun exportImage(app: Context, data: ByteArray, onFile: (android.net.Uri, String) -> Unit) {
+    val svg = if (SvgPicture.matches(data)) SvgPicture.decode("", data, 2048).bitmap.asAndroidBitmap() else null
+    val bounds = if (svg == null) boundsOf(data) ?: error("image too large") else null
+    val (ext, mime) = when (bounds?.outMimeType) {
+        "image/jpeg" -> "jpg" to "image/jpeg"
+        "image/gif" -> "gif" to "image/gif"
+        else -> "png" to "image/png"
+    }
+    val dir = File(app.cacheDir, "copied").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+    val file = File(dir, "image_${System.currentTimeMillis()}.$ext")
+    if (bounds != null && bounds.outMimeType in setOf("image/jpeg", "image/png", "image/gif")) {
+        file.writeBytes(data)
+    } else {
+        val bmp = svg ?: decodeSampled(data, bounds!!, 4096) ?: error("not an image")
+        file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+    }
+    val uri = FileProvider.getUriForFile(app, app.packageName + ".files", file)
+    MainThread.handler.post { onFile(uri, mime) }
+}
 
 private fun withImageFile(app: Context, browser: Browser, url: String, referrer: String?, failed: String, onFile: (android.net.Uri, String) -> Unit) {
     browser.fetch(url, referrer, browser.current.isPrivate) { resp ->
@@ -401,30 +474,14 @@ private fun withImageFile(app: Context, browser: Browser, url: String, referrer:
         val queued = AppExecutors.tryExecute {
             try {
                 val data = body.use { it.readBounded(25_000_001).also { bytes -> require(bytes.size <= 25_000_000) } }
-                val bounds = boundsOf(data) ?: error("image too large")
-                val (ext, mime) = when (bounds.outMimeType) {
-                    "image/jpeg" -> "jpg" to "image/jpeg"
-                    "image/gif" -> "gif" to "image/gif"
-                    else -> "png" to "image/png"
-                }
-                val dir = File(app.cacheDir, "copied").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-                val file = File(dir, "image_${System.currentTimeMillis()}.$ext")
-                if (bounds.outMimeType in setOf("image/jpeg", "image/png", "image/gif")) {
-                    file.writeBytes(data)
-                } else {
-                    val bmp = decodeSampled(data, bounds, 4096) ?: error("not an image")
-                    file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                    bmp.recycle()
-                }
-                val uri = FileProvider.getUriForFile(app, app.packageName + ".files", file)
-                MainThread.handler.post { onFile(uri, mime) }
+                exportImage(app, data, onFile)
             } catch (_: Exception) {
                 Notices.show(failed)
             }
         }
         if (!queued) {
             runCatching { body.close() }
-            Notices.show("Приложение занято. Повторите через пару секунд")
+            Notices.show(APP_BUSY)
         }
     }
 }

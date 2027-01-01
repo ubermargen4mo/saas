@@ -101,6 +101,8 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation("androidx.browser:browser:1.10.0")
     implementation("com.google.zxing:core:3.5.4")
+    // SVG в превью картинки по удержанию: системный декодер этот формат не знает.
+    implementation("com.caverock:androidsvg-aar:1.4")
     // Веб-push без Google: дистрибьютор UnifiedPush (ntfy, Sunup, NextPush), расшифровка RFC 8291 внутри библиотеки.
     implementation("org.unifiedpush.android:connector:3.3.6")
     // Встроенный дистрибьютор FCM: push через сервисы Google Play без Firebase-проекта и без сторонних приложений.

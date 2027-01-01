@@ -678,8 +678,11 @@ class Store(context: Context) {
 
     init {
         PageImages.enabled = pageImages
-        SearchEngines.current = SearchEngines.all.firstOrNull { it.name == prefs.getString("engine", null) }
-            ?: SearchEngines.all[0]
+        SearchEngines.all = enginesFromJson(prefs.getString("engines", null))
+        val chosen = prefs.getString("engine", null)
+        // Выбранный до обновления поиск мог выйти из начального списка: он остаётся, пока его не удалят.
+        if (!prefs.contains("engines")) chosen?.let(SearchEngines::ready)?.let(::addEngine)
+        SearchEngines.current = chosen?.let(SearchEngines::byId) ?: SearchEngines.all[0]
         searches.addAll(readStrings("searches"))
         migrateLists()
         bookmarks.addAll(load("bookmarks"))
@@ -757,7 +760,42 @@ class Store(context: Context) {
 
     fun setSearchEngine(e: SearchEngine) {
         SearchEngines.current = e
-        put("engine", e.name)
+        put("engine", e.id)
+    }
+
+    private fun saveEngines(list: List<SearchEngine>) {
+        SearchEngines.all = list
+        put("engines", enginesToJson(list))
+    }
+
+    /** Новый поиск встаёт в конец списка, выбор основного не меняется. */
+    fun addEngine(e: SearchEngine) {
+        if (SearchEngines.byId(e.id) == null) saveEngines(SearchEngines.all + e)
+    }
+
+    fun addEngine(name: String, template: String): SearchEngine =
+        customEngine("custom:" + java.util.UUID.randomUUID(), name, template).also(::addEngine)
+
+    fun editEngine(old: SearchEngine, name: String, template: String) {
+        val fresh = customEngine(old.id, name, template)
+        saveEngines(SearchEngines.all.map { if (it.id == old.id) fresh else it })
+        if (SearchEngines.current.id == old.id) SearchEngines.current = fresh
+    }
+
+    /** Возвращает отмену или null, если источник последний: искать было бы нечем. */
+    fun removeEngine(e: SearchEngine): (() -> Unit)? {
+        val list = SearchEngines.all
+        val index = list.indexOfFirst { it.id == e.id }
+        if (index < 0 || list.size < 2) return null
+        val wasCurrent = SearchEngines.current.id == e.id
+        saveEngines(list.filterIndexed { i, _ -> i != index })
+        if (wasCurrent) setSearchEngine(SearchEngines.all[0])
+        return {
+            if (SearchEngines.byId(e.id) == null) {
+                saveEngines(SearchEngines.all.toMutableList().apply { add(index.coerceAtMost(size), e) })
+                if (wasCurrent) setSearchEngine(e)
+            }
+        }
     }
 
     fun isBookmarked(url: String) = bookmarks.any { it.url == url }

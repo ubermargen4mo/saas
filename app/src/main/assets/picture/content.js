@@ -68,8 +68,49 @@
     return found;
   }
 
+  const MAX_INLINE = 11 * 1024 * 1024; // base64 adds a third, the app accepts 16M characters
+  function dataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  // A blob: picture (messengers, editors) has no address the app could load, so the page's own copy is read.
+  let inlineSrc = '';
+  async function inline(img) {
+    const current = img.currentSrc;
+    if (inlineSrc === current) return; // the hold timer and contextmenu both arrive for one hold
+    inlineSrc = current;
+    setTimeout(() => { inlineSrc = ''; }, 2000);
+    let data = '';
+    try {
+      const blob = await (await fetch(current)).blob();
+      if (blob.size <= MAX_INLINE && blob.type.startsWith('image/')) data = await dataUrl(blob);
+    } catch (_) { /* Revoked right after load, a common habit. */ }
+    if (!data) {
+      try {
+        const k = Math.min(1, 2560 / Math.max(img.naturalWidth, img.naturalHeight));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * k));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * k));
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        data = canvas.toDataURL('image/png');
+      } catch (_) { return; }
+    }
+    if (!data.startsWith('data:image/') || data.length >= 16000000 || location.href.length > 8192) return;
+    browser.runtime.sendNativeMessage(APP, {
+      kind: 'picture', page: location.href, src: current, current, data,
+      width: img.naturalWidth, height: img.naturalHeight, options: [],
+      link: http(img.closest('a[href]')?.href || ''),
+    }).catch(() => {});
+  }
+
   function collect(img) {
     if (!img.isConnected || !img.currentSrc) return;
+    if (img.currentSrc.startsWith('blob:')) { inline(img); return; }
     const current = http(img.currentSrc);
     if (!current) return;
     const src = http(img.getAttribute('src'));

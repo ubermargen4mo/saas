@@ -6,18 +6,22 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.runtime.produceState
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,53 +31,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-
-@Composable
-internal fun SearchPage(store: Store, onBack: () -> Unit) {
-    PageScaffold("Поиск", onBack) {
-        SectionTitle("Поисковая система")
-        TwoColumnGrid(SearchEngines.all) { e, m ->
-            SelectCard(SearchEngines.current == e, { store.setSearchEngine(e) }, m) {
-                EngineLogo(e, 32.dp)
-                // Узкая карточка на телефоне: длинное имя («DuckDuckGo», «Ответы Mail.ru») слегка уменьшается, а не обрезается.
-                Text(
-                    e.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = MaterialTheme.typography.titleSmall.fontSize),
-                )
-            }
-        }
-
-        SectionTitle("Ввод")
-        Group(
-            { s ->
-                PanelSwitch(
-                    "Подсказки при вводе", "Вводимый текст отправляется выбранной поисковой системе",
-                    store.suggestionsOn, { store.updateSuggestions(it) },
-                    shape = s,
-                )
-            },
-            { s ->
-                PanelItem(
-                    "Очистить историю поиска",
-                    subtitle = if (store.searches.isEmpty()) "Пока пусто" else "Запросов: ${store.searches.size}",
-                    enabled = store.searches.isNotEmpty(),
-                    onClick = {
-                        store.clearSearches()
-                        Notices.show("История поиска очищена")
-                    },
-                    shape = s,
-                )
-            },
-        )
-    }
-}
 
 /**
  * Пять разделов одного вида: заголовок и под ним строки-карточки ([LookGroup]). Порядок от общего к частному:
@@ -163,28 +125,15 @@ private fun TabsSection(st: Store) {
 
 @Composable
 private fun WallpaperCard(wallpaper: Wallpaper, shape: Shape) {
-    val cs = MaterialTheme.colorScheme
     val custom = wallpaper.custom
     val dayPreview by produceState<ImageBitmap?>(null) { value = wallpaper.preview(dark = false, width = 640) }
     val nightPreview by produceState<ImageBitmap?>(null) { value = wallpaper.preview(dark = true, width = 640) }
     LookCard(shape, "Обои") {
         PreviewChoiceRow(
-            options = listOf(WALLPAPER_DEFAULT, WALLPAPER_CUSTOM, WALLPAPER_OFF),
+            options = listOf(WALLPAPER_DEFAULT, WALLPAPER_CUSTOM),
             isSelected = { wallpaper.mode == it },
-            label = {
-                when (it) {
-                    WALLPAPER_DEFAULT -> "Зимний лес"
-                    WALLPAPER_CUSTOM -> "Своё фото"
-                    else -> "Без обоев"
-                }
-            },
-            supporting = {
-                when (it) {
-                    WALLPAPER_DEFAULT -> "День и ночь по теме"
-                    WALLPAPER_CUSTOM -> "Из галереи"
-                    else -> "Цвет темы"
-                }
-            },
+            label = { if (it == WALLPAPER_CUSTOM) "Своё фото" else "Зимний лес" },
+            supporting = { if (it == WALLPAPER_CUSTOM) "Из галереи" else "День и ночь по теме" },
             onSelect = { if (it == WALLPAPER_CUSTOM && custom == null) wallpaper.pick?.invoke() else wallpaper.select(it) },
         ) { v ->
             when (v) {
@@ -196,24 +145,10 @@ private fun WallpaperCard(wallpaper: Wallpaper, shape: Shape) {
                         }
                     }
                 }
-                WALLPAPER_CUSTOM -> Box(
-                    Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(cs.primaryContainer, cs.tertiaryContainer))),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (custom != null) {
-                        Image(custom.bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    } else {
-                        ShapeBadge(HripsIcons.Image, 44.dp, badge = Badge.FLOWER, container = cs.primary, content = cs.onPrimary)
-                    }
-                }
-                else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Image(
-                        painter = painterResource(R.drawable.logo_panda),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxWidth(0.5f),
-                        contentScale = ContentScale.Fit,
-                        colorFilter = ColorFilter.tint(cs.onSurfaceVariant),
-                    )
+                else -> if (custom != null) {
+                    Image(custom.bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } else {
+                    EmptyPhoto()
                 }
             }
         }
@@ -225,6 +160,30 @@ private fun WallpaperCard(wallpaper: Wallpaper, shape: Shape) {
                 ) { Text("Другое фото", style = MaterialTheme.typography.titleSmall) }
                 HripsTextButton(onClick = { wallpaper.removeCustom() }, modifier = Modifier.height(48.dp)) { Text("Удалить фото") }
             }
+        }
+    }
+}
+
+/** Пустая плитка «Своё фото»: две подложки внахлёст, на передней значок. Поверхности и акцент берутся из темы. */
+@Composable
+private fun EmptyPhoto() {
+    val cs = MaterialTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxSize().background(cs.surface), contentAlignment = Alignment.Center) {
+        val plate = minOf(maxHeight * 0.54f, 76.dp)
+        val shape = RoundedCornerShape(plate * 0.3f)
+        Box(
+            Modifier.offset(x = -plate * 0.3f, y = -plate * 0.03f).size(plate).rotate(-12f)
+                .background(cs.surfaceContainerHigh, shape),
+        )
+        // Зазор цвета плитки отделяет переднюю подложку от задней без тени.
+        val gap = plate * 0.055f
+        Box(
+            Modifier.offset(x = plate * 0.24f, y = plate * 0.03f).size(plate + gap * 2).rotate(7f)
+                .background(cs.surface, RoundedCornerShape(plate * 0.3f + gap)).padding(gap)
+                .background(cs.surfaceContainerHighest, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(HripsIcons.Image, null, Modifier.size(plate * 0.5f), tint = cs.primary)
         }
     }
 }

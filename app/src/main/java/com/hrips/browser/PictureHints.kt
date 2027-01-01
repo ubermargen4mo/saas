@@ -24,20 +24,20 @@ internal object PictureHints {
                 msg.optString("page"), msg.optString("current"), msg.optString("src"),
                 maxOf(msg.optInt("width"), msg.optInt("height")).coerceAtLeast(0),
                 List(minOf(arr.length(), 8)) { arr.optString(it) }, SystemClock.elapsedRealtime(),
-                msg.optString("link"),
+                msg.optString("link"), msg.optString("data").takeIf { it.isNotEmpty() && it.length < InlinePicture.MAX_CHARS },
             )
             image.value = hint
             MainThread.handler.postDelayed({ image.compareAndSet(hint, null) }, PictureHint.TTL)
         }
     }
 
-    suspend fun take(session: GeckoSession, tabId: String, page: String, image: String, loading: Boolean): PictureHint? {
+    suspend fun take(session: GeckoSession, tabId: String, page: String, image: String, loading: Boolean, wait: Long = if (loading) 1_000L else 650L): PictureHint? {
         val binding = sessions[session]?.takeIf { it.tabId == tabId } ?: return null
         // Gecko and the WebExtension deliver independently. The menu need not wait to open.
         // A pointer-down hint may precede currentSrc / the player's artwork on a loading page.
         // Wait for one richer event there only. Never wait for page completion or poll the DOM.
         var fallback: PictureHint? = null
-        val hint = withTimeoutOrNull(if (loading) 1_000L else 650L) {
+        val hint = withTimeoutOrNull(wait) {
             binding.image.first { next ->
                 if (next?.matches(page, image, SystemClock.elapsedRealtime()) != true) return@first false
                 fallback = next
